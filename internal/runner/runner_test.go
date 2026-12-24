@@ -665,3 +665,31 @@ func TestWorkRecoveredOnNextRound(t *testing.T) {
 		t.Errorf("work_recovered event missing: %v", h.events())
 	}
 }
+
+type workspaceFakeAdapter struct {
+	fakeAdapter
+	dir string
+}
+
+func (w *workspaceFakeAdapter) Workdir(*ticket.Ticket, string) string { return w.dir }
+
+func TestRunnerUsesAdapterWorkspaceDir(t *testing.T) {
+	repo := newRepo(t)
+	h := newHarness(t, repo, "")
+	workdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workdir, "marker.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.r.Adapter = &workspaceFakeAdapter{
+		fakeAdapter: fakeAdapter{res: executor.ExecResult{Done: true, PushStatus: executor.PushSkippedAgentOnly}},
+		dir:         workdir,
+	}
+	h.addPending("2026-12-24-ws.md", ticketMD(repo, "工作目录样本", "README.md", "test -f marker.txt"))
+	sum, err := h.r.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Done != 1 {
+		t.Fatalf("gate should pass in adapter workdir, summary=%+v", sum)
+	}
+}

@@ -251,3 +251,18 @@ func TestSafeEnv(t *testing.T) {
 		t.Errorf("custom NO_PROXY missing")
 	}
 }
+
+func TestRunTestCmdInUsesGivenDir(t *testing.T) {
+	repo := newRepo(t) // 仓库里没有 marker.txt
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "marker.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tk := &ticket.Ticket{Repo: repo, TestCmd: "test -f marker.txt"}
+	if rc, _ := RunTestCmdIn(context.Background(), tk, other); rc != 0 {
+		t.Errorf("gate must run in the given dir: rc=%d", rc)
+	}
+	if rc, _ := RunTestCmdIn(context.Background(), tk, repo); rc == 0 {
+		t.Errorf("gate must fail in the repo dir (no marker)")
+	}
+}

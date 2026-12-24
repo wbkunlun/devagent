@@ -55,6 +55,13 @@ type Adapter interface {
 	Cleanup(ctx context.Context, ws string) error
 }
 
+// WorkspaceProvider is an optional Adapter capability: the directory where
+// this run actually works (e.g. a git worktree). The runner runs the
+// acceptance gate and change detection there; default is ticket.Repo.
+type WorkspaceProvider interface {
+	Workdir(t *ticket.Ticket, ws string) string
+}
+
 // EnvAllowlist is the only inherited environment kept for child processes.
 // Proxy variables (http_proxy/https_proxy/all_proxy) are deliberately dropped
 // and NO_PROXY is set explicitly — the 烛龙 lesson: an inherited dead proxy
@@ -220,14 +227,19 @@ func ChangedSince(ctx context.Context, repo, base string) (files []string, diff 
 	return files, diff, nil
 }
 
-// RunTestCmd runs the ticket's test_cmd in the repo and returns the exit code
-// and combined output.
+// RunTestCmd runs the ticket's test_cmd in ticket.Repo.
 func RunTestCmd(ctx context.Context, t *ticket.Ticket) (int, string) {
+	return RunTestCmdIn(ctx, t, t.Repo)
+}
+
+// RunTestCmdIn runs the ticket's test_cmd in dir and returns the exit code
+// and combined output.
+func RunTestCmdIn(ctx context.Context, t *ticket.Ticket, dir string) (int, string) {
 	if strings.TrimSpace(t.TestCmd) == "" {
 		return 0, ""
 	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", t.TestCmd)
-	cmd.Dir = t.Repo
+	cmd.Dir = dir
 	cmd.Env = BuildEnv(t, "", "")
 	out, err := cmd.CombinedOutput()
 	if err == nil {

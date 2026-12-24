@@ -169,6 +169,10 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 	defer cancel()
 
 	ws := r.Queue.WorkDir(t.Slug)
+	workdir := t.Repo
+	if wp, ok := r.Adapter.(executor.WorkspaceProvider); ok {
+		workdir = wp.Workdir(t, ws)
+	}
 	base, _ := executor.GitHead(ctx, t.Repo)
 
 	rs := executor.ExecResult{PushStatus: executor.PushSkippedAgentOnly}
@@ -179,7 +183,6 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 		runErr = err
 	} else {
 		rs, runErr = r.Adapter.Run(tctx, t, ws)
-		_ = r.Adapter.Cleanup(tctx, ws)
 	}
 	if runErr != nil {
 		rs.Done = false
@@ -198,7 +201,7 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 		"slug": t.Slug, "done": rs.Done, "commit_sha": rs.CommitSHA, "verify_runs": rs.VerifyRuns,
 	})
 
-	gateRC, gateOut := executor.RunTestCmd(tctx, t)
+	gateRC, gateOut := executor.RunTestCmdIn(tctx, t, workdir)
 	gateOK := gateRC == 0
 	rs.VerifyRuns++
 	if rs.VerifyRuns > r.Config.VerifyBudget {
@@ -207,7 +210,12 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 		})
 	}
 
-	changed, diff, _ := executor.ChangedSince(ctx, t.Repo, base)
+	changed, diff, _ := executor.ChangedSince(ctx, workdir, base)
+	// Cleanup after diff extraction: CliAdapter removes the worktree here, the
+	// diff and changed files are already captured for review/archive.
+	if r.Adapter != nil {
+		_ = r.Adapter.Cleanup(context.Background(), ws)
+	}
 	reportPath := r.reportPath(t)
 
 	if !rs.Done || !gateOK {
@@ -286,7 +294,7 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 	switch verdict {
 	case review.VerdictApprove:
 		if r.Config.PushOnGreen && rs.PushStatus == executor.PushSkippedAgentOnly {
-			rs.PushStatus = r.push(ctx, t)
+			rs.PushStatus = r.push(ctx, t, workdir)
 			r.audit("push", map[string]any{"slug": t.Slug, "status": rs.PushStatus})
 		}
 		r.writeReport(t, rs, "done", "", changed, findings, reportPath)
@@ -365,8 +373,8 @@ func (r *Runner) writeReport(t *ticket.Ticket, rs executor.ExecResult, outcome, 
 	}
 }
 
-func (r *Runner) push(ctx context.Context, t *ticket.Ticket) string {
-	cmd := exec.CommandContext(ctx, "git", "-C", t.Repo, "push")
+func (r *Runner) push(ctx context.Context, t *ticket.Ticket, dir string) string {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "push")
 	cmd.Env = executor.SafeEnv(r.Config.NoProxy)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
