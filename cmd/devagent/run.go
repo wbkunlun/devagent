@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/wbkunlun/devagent/internal/config"
 	"github.com/wbkunlun/devagent/internal/executor"
 	"github.com/wbkunlun/devagent/internal/gate"
+	"github.com/wbkunlun/devagent/internal/llm"
 	"github.com/wbkunlun/devagent/internal/queue"
 	"github.com/wbkunlun/devagent/internal/retro"
 	"github.com/wbkunlun/devagent/internal/review"
@@ -33,6 +35,8 @@ func cmdRun(args []string) int {
 	fresh := fs.Int("freshness-seconds", -1, "override freshness_seconds")
 	verifyBudget := fs.Int("verify-budget", -1, "override verify_budget")
 	pushOnGreen := fs.Bool("push-on-green", false, "push after gates are green")
+	reviewMode := fs.String("review", "stub", "reviewer: stub | api")
+	llmModel := fs.String("llm-model", "", "model name for review=api (default $DEVAGENT_LLM_MODEL)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -119,10 +123,20 @@ func cmdRun(args []string) int {
 		caller = "manual"
 	}
 
+	model := *llmModel
+	if model == "" {
+		model = os.Getenv("DEVAGENT_LLM_MODEL")
+	}
+	reviewer, err := buildReviewer(*reviewMode, model, audit, os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+
 	r := &runner.Runner{
 		Queue:    q,
 		Adapter:  adapter,
-		Reviewer: review.NewStubReviewer(audit),
+		Reviewer: reviewer,
 		Ledger:   ledger,
 		Audit:    audit,
 		Clock:    clk,
@@ -154,5 +168,29 @@ func buildAdapter(cfg *config.Config) (executor.Adapter, error) {
 		return &executor.CliAdapter{Command: cfg.Adapter.Command, NoProxy: cfg.NoProxy, EnvPass: cfg.Adapter.EnvPass}, nil
 	default:
 		return nil, fmt.Errorf("unsupported adapter kind %q", cfg.Adapter.Kind)
+	}
+}
+
+const reviewStaticSystem = "devagent independent review. You are read-only: judge the diff against the ticket scope and acceptance criteria, then answer with a single JSON object."
+
+// buildReviewer selects the reviewer: deterministic stub (default) or the
+// model-backed ApiReviewer (credential-gated through env).
+func buildReviewer(mode, model string, audit *state.Audit, getenv func(string) string) (review.Reviewer, error) {
+	switch mode {
+	case "", "stub":
+		return review.NewStubReviewer(audit), nil
+	case "api":
+		base := getenv("DEVAGENT_LLM_BASE_URL")
+		key := getenv("DEVAGENT_LLM_API_KEY")
+		if base == "" {
+			return nil, errors.New("review=api requires DEVAGENT_LLM_BASE_URL")
+		}
+		if model == "" {
+			return nil, errors.New("review=api requires --llm-model or DEVAGENT_LLM_MODEL")
+		}
+		client := &llm.HTTPClient{BaseURL: base, APIKey: key, MaxTokens: 2048}
+		return &review.ApiReviewer{Client: client, Model: model, System: reviewStaticSystem}, nil
+	default:
+		return nil, fmt.Errorf("unknown --review %q (want stub|api)", mode)
 	}
 }
