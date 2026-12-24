@@ -7,7 +7,7 @@ Small, config-driven unattended development runtime (Go). Read this before chang
 - `make replay` — synthetic end-to-end replay (two byte-identical runs)
 - `make test` — unit tests
 - `make lint-extra` — optional golangci-lint (`.golangci.yml`; skipped if not installed)
-- `devagent run|triage|lint|version` — the CLI (`make build` -> `.build/devagent`)
+- `devagent run|triage|lint|retro|version` — the CLI (`make build` -> `.build/devagent`)
 - Commits carry no external requirement-id prefix (this repo has no external tracker)
 
 ## Architecture (internal/)
