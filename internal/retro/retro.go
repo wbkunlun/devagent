@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	"github.com/wbkunlun/devagent/internal/ticket"
+	"gopkg.in/yaml.v3"
 )
 
 // Status values.
@@ -283,12 +284,32 @@ func Batch(items []Item) *ticket.Ticket {
 	}
 }
 
+// batchFrontmatter is the YAML frontmatter of a written batch ticket.
+// Marshaling through yaml.v3 keeps values escaped: a test_cmd like
+// `echo #hi` must not silently truncate at the `#` (comment).
+type batchFrontmatter struct {
+	Title    string   `yaml:"title"`
+	Repo     string   `yaml:"repo"`
+	TestCmd  string   `yaml:"test_cmd"`
+	Scope    []string `yaml:"scope"`
+	Priority int      `yaml:"priority"`
+	Team     string   `yaml:"team"`
+	Scale    string   `yaml:"scale"`
+	Created  string   `yaml:"created"`
+}
+
 // WritePendingBatch renders all accepted ledger items into one batch ticket
 // under <queueRoot>/pending/<YYYY-MM-DD>-imp-batch.md using the atomic
 // tmp+rename convention, and returns the ticket path.
 func (l *Ledger) WritePendingBatch(queueRoot, repo, testCmd string, scope []string, priority int, created time.Time) (string, error) {
+	if strings.TrimSpace(queueRoot) == "" {
+		return "", errors.New("retro: batch requires a queue-root")
+	}
 	if strings.TrimSpace(repo) == "" {
 		return "", errors.New("retro: batch requires a repo")
+	}
+	if info, err := os.Stat(filepath.Join(repo, ".git")); err != nil || !info.IsDir() {
+		return "", errors.New("retro: batch requires a git repo (missing .git)")
 	}
 	if strings.TrimSpace(testCmd) == "" {
 		return "", errors.New("retro: batch requires a test_cmd")
@@ -323,19 +344,26 @@ func (l *Ledger) WritePendingBatch(queueRoot, repo, testCmd string, scope []stri
 		return "", err
 	}
 	path := filepath.Join(dir, day+"-imp-batch.md")
+	fmBytes, err := yaml.Marshal(batchFrontmatter{
+		Title:    tk.Title,
+		Repo:     tk.Repo,
+		TestCmd:  tk.TestCmd,
+		Scope:    tk.Scope,
+		Priority: tk.Priority,
+		Team:     tk.Team,
+		Scale:    tk.Scale,
+		Created:  day,
+	})
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString("---\n")
-	fmt.Fprintf(&b, "title: %s\n", tk.Title)
-	fmt.Fprintf(&b, "repo: %s\n", tk.Repo)
-	fmt.Fprintf(&b, "test_cmd: %s\n", tk.TestCmd)
-	fmt.Fprintf(&b, "scope: %s\n", strings.Join(tk.Scope, ","))
-	fmt.Fprintf(&b, "priority: %d\n", tk.Priority)
-	fmt.Fprintf(&b, "team: %s\n", tk.Team)
-	fmt.Fprintf(&b, "scale: %s\n", tk.Scale)
-	fmt.Fprintf(&b, "created: %s\n", day)
+	b.Write(fmBytes)
 	b.WriteString("---\n\n")
 	b.Write(tk.Raw)
 	tmp := path + ".tmp"
+	defer func() { _ = os.Remove(tmp) }()
 	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
 		return "", err
 	}

@@ -67,7 +67,9 @@ func cmdRetro(args []string) int {
 		}
 		sub := flag.NewFlagSet("reject", flag.ContinueOnError)
 		reason := sub.String("reason", "", "rejection reason with file:line evidence")
-		_ = sub.Parse(rest[2:])
+		if err := sub.Parse(rest[2:]); err != nil {
+			return 2
+		}
 		if *reason == "" {
 			fmt.Fprintln(os.Stderr, `usage: devagent retro reject <id> --reason "<file:line ...>"`)
 			return 2
@@ -83,7 +85,13 @@ func cmdRetro(args []string) int {
 		testCmd := sub.String("test-cmd", "", "test_cmd for the batch ticket")
 		scope := sub.String("scope", "", "comma-separated scope")
 		priority := sub.Int("priority", 5, "priority")
-		_ = sub.Parse(rest[1:])
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		if sub.NArg() > 0 {
+			fmt.Fprintln(os.Stderr, "usage: devagent retro batch --queue-root DIR --repo DIR --test-cmd CMD --scope LIST [--priority N]")
+			return 2
+		}
 		var scopeList []string
 		for _, s := range strings.Split(*scope, ",") {
 			if s = strings.TrimSpace(s); s != "" {

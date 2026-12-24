@@ -231,4 +231,40 @@ func TestWritePendingBatch(t *testing.T) {
 	if _, err := l.WritePendingBatch(queueRoot, repo, "true", nil, 5, created); err == nil {
 		t.Error("missing scope must error")
 	}
+	// empty queue-root
+	if _, err := l.WritePendingBatch("", repo, "true", []string{"README.md"}, 5, created); err == nil || !strings.Contains(err.Error(), "queue-root") {
+		t.Errorf("empty queue-root must error, got %v", err)
+	}
+	// repo without .git
+	nogit := t.TempDir()
+	if _, err := l.WritePendingBatch(queueRoot, nogit, "true", []string{"README.md"}, 5, created); err == nil || !strings.Contains(err.Error(), "git repo") {
+		t.Errorf("non-git repo must error, got %v", err)
+	}
+	// ledger with no accepted items
+	l2, _ := openLedger(t)
+	if _, err := l2.WritePendingBatch(queueRoot, repo, "true", []string{"README.md"}, 5, created); err == nil || !strings.Contains(err.Error(), "no accepted items") {
+		t.Errorf("empty ledger must error with no accepted items, got %v", err)
+	}
+	// priority 0 defaults to 5 in the written frontmatter
+	if _, err := l.WritePendingBatch(queueRoot, repo, "true", []string{"README.md"}, 0, created); err != nil {
+		t.Fatal(err)
+	}
+	fm, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fm), "priority: 5") {
+		t.Errorf("priority 0 must default to 5, frontmatter =\n%s", fm)
+	}
+	// YAML-special values survive the round trip (a `#` must not truncate).
+	if _, err := l.WritePendingBatch(queueRoot, repo, "echo #hi", []string{"README.md"}, 5, created); err != nil {
+		t.Fatal(err)
+	}
+	tk2, err := ticket.Parse(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk2.TestCmd != "echo #hi" {
+		t.Errorf("test_cmd truncated by YAML comment: %q", tk2.TestCmd)
+	}
 }
