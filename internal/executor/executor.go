@@ -96,7 +96,6 @@ func BuildEnv(t *ticket.Ticket, ws, noProxy string) []string {
 	env = append(env,
 		"DEVAGENT_TICKET_SLUG="+t.Slug,
 		"DEVAGENT_TICKET_TITLE="+t.Title,
-		"DEVAGENT_DPMS="+t.DPMS,
 		"DEVAGENT_TEST_CMD="+t.TestCmd,
 		"DEVAGENT_REPO="+t.Repo,
 		"DEVAGENT_WORKSPACE="+ws,

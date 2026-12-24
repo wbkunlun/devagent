@@ -57,7 +57,6 @@ func ticketMD(repo, title, scope, testCmd string) string {
 	return "---\n" +
 		"title: " + title + "\n" +
 		"repo: " + repo + "\n" +
-		"dpms: none\n" +
 		"test_cmd: " + testCmd + "\n" +
 		"scope: " + scope + "\n" +
 		"priority: 4\n" +

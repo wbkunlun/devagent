@@ -332,7 +332,6 @@ func (r *Runner) writeReport(t *ticket.Ticket, rs executor.ExecResult, outcome, 
 	fmt.Fprintf(&b, "# devagent report: %s\n\n", t.Slug)
 	fmt.Fprintf(&b, "- slug: %s\n", t.Slug)
 	fmt.Fprintf(&b, "- title: %s\n", t.Title)
-	fmt.Fprintf(&b, "- dpms: %s\n", t.DPMS)
 	fmt.Fprintf(&b, "- scale: %s (timeout_min: %d)\n", t.Scale, timeout)
 	fmt.Fprintf(&b, "- outcome: %s\n", outcome)
 	if note != "" {

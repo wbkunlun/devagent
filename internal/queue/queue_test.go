@@ -31,7 +31,6 @@ func validTicket(repo, title, created string, prio int) string {
 	return "---\n" +
 		"title: " + title + "\n" +
 		"repo: " + repo + "\n" +
-		"dpms: none\n" +
 		"test_cmd: test -f README.md\n" +
 		"scope: README.md\n" +
 		"priority: " + p + "\n" +

@@ -79,8 +79,8 @@ func (r *ApiReviewer) Review(ctx context.Context, in ReviewInput) (ReviewResult,
 func userBlock(in ReviewInput) string {
 	t := in.Ticket
 	var b strings.Builder
-	fmt.Fprintf(&b, "Ticket: %s\nTitle: %s\nRepo: %s\nDPMS: %s\nTestCmd: %s\n",
-		t.Slug, t.Title, t.Repo, t.DPMS, t.TestCmd)
+	fmt.Fprintf(&b, "Ticket: %s\nTitle: %s\nRepo: %s\nTestCmd: %s\n",
+		t.Slug, t.Title, t.Repo, t.TestCmd)
 	fmt.Fprintf(&b, "Scope: %s\n", strings.Join(t.Scope, ", "))
 	if len(t.Acceptance) > 0 {
 		b.WriteString("Acceptance:\n")

@@ -258,7 +258,7 @@ func (l *Ledger) GateCandidates() []Item {
 }
 
 // Batch turns accepted items into one implementation ticket. The caller owns
-// filling Repo/DPMS/Scope before linting (Batch is a planning helper).
+// filling Repo/Scope before linting (Batch is a planning helper).
 func Batch(items []Item) *ticket.Ticket {
 	var acc []Item
 	for _, it := range items {
@@ -277,7 +277,6 @@ func Batch(items []Item) *ticket.Ticket {
 	return &ticket.Ticket{
 		Slug:       "imp-batch",
 		Title:      fmt.Sprintf("批量实施改进项（%d 项）", len(acc)),
-		DPMS:       "auto",
 		Acceptance: acceptance,
 		NotDo:      []string{"不改无关代码", "不改无关测试"},
 		Raw:        []byte(raw.String()),

@@ -20,7 +20,6 @@ func validText(repo string) string {
 	return "---\n" +
 		"title: 修复 README 拼写错误\n" +
 		"repo: " + repo + "\n" +
-		"dpms: none\n" +
 		"test_cmd: grep -q \"the quick brown fox\" README.md && ! grep -q \"teh\" README.md\n" +
 		"scope: README.md\n" +
 		"priority: 2\n" +
@@ -100,12 +99,6 @@ func TestValidateRules(t *testing.T) {
 			d := t.TempDir()
 			return strings.Replace(s, "repo: "+repo, "repo: "+d, 1)
 		}, "repo.git", SeverityError},
-		{"dpms invalid", func(s string) string {
-			return strings.Replace(s, "dpms: none", "dpms: abc", 1)
-		}, "dpms.value", SeverityError},
-		{"dpms missing", func(s string) string {
-			return strings.Replace(s, "dpms: none", `dpms: ""`, 1)
-		}, "required.dpms", SeverityError},
 		{"test_cmd echo rc", func(s string) string {
 			return strings.Replace(s, `test_cmd: grep -q "the quick brown fox" README.md && ! grep -q "teh" README.md`, `test_cmd: grep -q the README.md; echo rc=$?`, 1)
 		}, "testcmd.echo_rc", SeverityError},

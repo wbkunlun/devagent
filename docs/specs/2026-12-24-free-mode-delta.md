@@ -1,6 +1,6 @@
 # devagent 实现增量：自由调度（不再局限夜间模式）+ Go 骨架落地
 
-日期：2026-12-24 ｜ 关联需求：无（本仓不走 DPMS）｜ 上游设计：`docs/specs/2026-12-23-skeleton-design.md`（v1）
+日期：2026-12-24 ｜ 上游设计：`docs/specs/2026-12-23-skeleton-design.md`（v1）
 
 ## 1. 变更动机
 
@@ -44,7 +44,7 @@ CLI 用 `--now`（RFC3339）注入 FakeClock 供回放确定性。
 
 | 包 | 实现要点 |
 |---|---|
-| `internal/ticket` | 票据 frontmatter+正文解析；表驱动校验（required/dpms/repo/scope/acceptance/notdo/placeholder/open_scope/stash/testcmd.echo_rc 等）；`Issue{Severity,Rule,Line,Msg}` |
+| `internal/ticket` | 票据 frontmatter+正文解析；表驱动校验（required/repo/scope/acceptance/notdo/placeholder/open_scope/stash/testcmd.echo_rc 等）；`Issue{Severity,Rule,Line,Msg}` |
 | `internal/queue` | `Load`（自动 lint，ERROR/坏文件 → `paused/` + `.reason` + 审计）、`Claim/Done/Fail/Changed/Park` 唯一迁移入口、`FreshnessSkip`、`Lock`（flock，`ErrLocked`）、`reports/`、`changed/` 目录 |
 | `internal/gate` | `Clock`/`FakeClock`、`Window.Open`、`FreePolicy`/`WindowPolicy`、`Trigger{Argv,CallerChain}` |
 | `internal/runner` | `RunOnce`：锁 → Policy → 新鲜度 → Load → 逐单：Claim → 适配器 → 验收门 → 报告 → 独立审查 → 归档（done/changed/failed）→ 审计；`VerifyBudget` 超限 WARN；`PushOnGreen` 门禁全绿后推送；`ScaleTimeoutMin`（S45/M90/L180/XL360）+ `timeout_min` 覆盖 |
@@ -87,7 +87,7 @@ CLI 用 `--now`（RFC3339）注入 FakeClock 供回放确定性。
 ## 5. 明确不做（同 v1）
 
 真模型接入（`StubJudge` 固定响应）、真实 agent CLI（`CliAdapter` 占位）、Web UI、多机分布式、
-插件本体（DPMS/企微/VCS/cron 全部为 stub 且默认关）。
+插件本体（企微/VCS/cron 全部为 stub 且默认关）。
 
 ## 6. 验证
 

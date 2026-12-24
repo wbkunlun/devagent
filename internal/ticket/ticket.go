@@ -45,7 +45,6 @@ type Ticket struct {
 	Slug       string // filename core without date prefix, e.g. simple-fix
 	Title      string
 	Repo       string
-	DPMS       string
 	TestCmd    string
 	Scope      []string
 	Priority   int
@@ -97,7 +96,6 @@ func (s *stringList) UnmarshalYAML(value *yaml.Node) error {
 type frontmatter struct {
 	Title      string     `yaml:"title"`
 	Repo       string     `yaml:"repo"`
-	DPMS       string     `yaml:"dpms"`
 	TestCmd    string     `yaml:"test_cmd"`
 	Scope      stringList `yaml:"scope"`
 	Priority   int        `yaml:"priority"`
@@ -147,7 +145,6 @@ func ParseBytes(raw []byte) (*Ticket, error) {
 	t := &Ticket{
 		Title:      strings.TrimSpace(fm.Title),
 		Repo:       strings.TrimSpace(fm.Repo),
-		DPMS:       strings.TrimSpace(fm.DPMS),
 		TestCmd:    strings.TrimSpace(fm.TestCmd),
 		Scope:      []string(fm.Scope),
 		Priority:   fm.Priority,
@@ -241,7 +238,6 @@ func parseBullet(line string) (string, bool) {
 }
 
 var (
-	dpmsRe       = regexp.MustCompile(`^(\d+(,\d+)*|auto|none)$`)
 	headingRe    = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
 	echoRCRe     = regexp.MustCompile(`echo[^\n]*\$\?`)
 	syntaxOnlyRe = regexp.MustCompile(`(^|\s)(zsh|bash)\s+-n\s|py_compile|--dry-run`)
@@ -313,11 +309,6 @@ func (t *Ticket) Validate() []Issue {
 		}
 	} else {
 		errAt("repo.exists", 1, "repo path is not a directory: %s", t.Repo)
-	}
-	if strings.TrimSpace(t.DPMS) == "" {
-		errAt("required.dpms", 1, "dpms is required (id | auto | none)")
-	} else if !dpmsRe.MatchString(t.DPMS) {
-		errAt("dpms.value", 1, "dpms must be numeric ids, auto, or none (got %q)", t.DPMS)
 	}
 	if strings.TrimSpace(t.TestCmd) == "" {
 		errAt("required.test_cmd", 1, "test_cmd is required")

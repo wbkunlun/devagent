@@ -35,7 +35,6 @@ func testTicket() *ticket.Ticket {
 		Slug:       "simple-fix",
 		Title:      "修复 x",
 		Repo:       "/repo",
-		DPMS:       "571600",
 		TestCmd:    "go test ./...",
 		Scope:      []string{"internal/x"},
 		Acceptance: []string{"- [x] tests pass"},

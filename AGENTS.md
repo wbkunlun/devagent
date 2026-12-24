@@ -8,7 +8,7 @@ Small, config-driven unattended development runtime (Go). Read this before chang
 - `make test` — unit tests
 - `make lint-extra` — optional golangci-lint (`.golangci.yml`; skipped if not installed)
 - `devagent run|triage|lint|version` — the CLI (`make build` -> `.build/devagent`)
-- This repo does not go through DPMS: commits carry no `[DPMS …]` prefix
+- Commits carry no external requirement-id prefix (this repo has no external tracker)
 
 ## Architecture (internal/)
 - `ticket` — ticket contract + lint rules; `queue` — the ONLY ticket state transitions

@@ -1,7 +1,6 @@
 # devagent 骨架设计（v1）
 
 日期：2026-12-23 ｜ 设计方式：主会话单线程（烛龙模式实证提炼 + poteto 方法论 + opsagent 复用模式）
-关联需求：DPMS 571352（搭建离席开发Agent仓库骨架）
 输入：烛龙实战脚本取证（~/.claude/evening、~/.claude/console/ops，只读）× 土豆姐方法论 × opsagent 骨架复用件
 
 ---
@@ -10,7 +9,7 @@
 
 - 单二进制 CLI（`devagent run|triage|lint|version`），配置驱动，不绑个人环境。
 - 核心闭环（默认开）：**票据 → lint 门禁 → 队列 → runner（适配器执行 → 测试 → commit → 门禁全绿后 push）→ 归档 → 分诊 → 复盘回流**。
-- 插件位（默认关）：DPMS / 企微 / VCS 通道 / 定时触发器——只留接口与桩。
+- 插件位（默认关）：企微 / VCS 通道 / 定时触发器——只留接口与桩。
 - Out of scope（骨架期）：真模型接入（分诊模型桩固定响应）、真实 agent CLI 集成（适配器只跑脚本）、Web UI、多机分布式、插件具体实现。
 
 ## 2. 烛龙模式 → devagent 机制映射（保真度即验收）
@@ -19,7 +18,7 @@
 | --- | --- |
 | 唯一锁防重入（evening-runner.sh:5,20,LOCK） | `queue.Lock`：flock 文件锁，二次进入直接退出 |
 | 时段闸门+周末全天（:78-90 night_in_window） | `gate.Window` 配置驱动（start/end/workdaysOnly），窗口判定抽成纯函数 |
-| 时钟注入缝（:51-56 NIGHT_FAKE_NOW/DOW，DPMS 561213） | `gate.Clock` 接口注入 everywhere（gate/queue 新鲜度/triage snooze）——回放确定性基石 |
+| 时钟注入缝（:51-56 NIGHT_FAKE_NOW/DOW） | `gate.Clock` 接口注入 everywhere（gate/queue 新鲜度/triage snooze）——回放确定性基石 |
 | 触发归因（:32-35 教训：旁路无法归因） | runner 每轮首行审计事件 `run_start{argv,caller}` |
 | 队列原子 mv+新鲜度跳过（IMP-0135） | `queue.Claim/Done/Fail` 唯一迁移入口：.tmp 写入+rename，60s 新鲜度跳过 |
 | task-lint ERROR 清零才入队 | `ticket.Validate → []Issue{Severity,Rule,Line}`：必填字段/验收勾选/开放探索措辞/模板占位/反例（stash 冲突）规则全保留 |
@@ -49,7 +48,7 @@ devagent/  (module github.com/wbkunlun/devagent)
 │   ├── state/             JSON 状态落盘（tmp+rename+0600）+ 审计 JSONL 独立哈希链（opsagent store 模式复用）
 │   ├── review/            独立审查阶段：Reviewer 接口（全新上下文/只读）+ Finding 模型 + verdict→归档闸 + 发现强制落台账
 │   ├── retro/             改进台账：Item 状态机（open/accepted/rejected）+ Recurrences 计数（错两次→门禁候选）+ reject 证据校验 + 批次票据生成
-│   └── plugin/            插件接口位+stub（dpms/wecom/vcs/cron 默认全关，feature-gate 常量）
+│   └── plugin/            插件接口位+stub（wecom/vcs/cron 默认全关，feature-gate 常量）
 ├── eval/                  回放评测一等公民：cases/ + fixtures/（合成票据+合成仓库+假执行脚本）
 ├── scripts/               check_secrets（域名+IP 同级）/ check_agents_md / check_clock
 ├── .github/workflows/ci.yml
@@ -65,7 +64,6 @@ type Ticket struct {
     Slug       string        // 文件名核心，报告产物命名锚点
     Title      string        // 动词开头 ≤30 字
     Repo       string        // 必须是 git 仓
-    DPMS       string        // id | auto | none
     TestCmd    string        // 行为级验证命令（纯语法门不算）
     Scope      []string      // 相对 repo 的改动路径白名单
     Priority   int           // 数字小先跑
@@ -81,7 +79,7 @@ func Parse(path string) (*Ticket, error)              // YAML + 结构校验
 func (t *Ticket) Validate() []Issue                   // Severity{Error,Warn}；lint 命令 exit code 由 Error 数决定
 type Issue struct{ Severity; Rule string; Line int; Msg string }
 // 内置规则（表驱动）：必填字段/验收勾选/不做条数/开放探索措辞（自行判断|找重构点|全面巡检→须 team:off 或拆封闭单）/
-// 模板占位残留/stash 反例冲突/repo 非 git 仓/dpms 非法值
+// 模板占位残留/stash 反例冲突/repo 非 git 仓
 ```
 
 ### internal/queue
@@ -99,7 +97,7 @@ func Lock(dir string) (release func(), err error)           // flock 唯一锁�
 
 ### internal/gate
 ```go
-type Clock interface{ Now() time.Time }                    // 真实实现 + FakeClock（HHMM/DOW 注入，烛龙 DPMS 561213 语义）
+type Clock interface{ Now() time.Time }                    // 真实实现 + FakeClock（HHMM/DOW 注入）
 type Window struct{ StartHM, EndHM int; WeekendOpen bool } // 配置驱动，默认 1830/0900/true
 func (w Window) Open(c Clock, force bool) bool             // 纯函数，可直接单测注入断言
 type Trigger struct{ Argv []string; CallerChain string }   // 触发归因：runner 首事件强制记录

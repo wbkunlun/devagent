@@ -10,13 +10,12 @@ import (
 
 // Plugin names.
 const (
-	DPMS  = "dpms"
 	Wecom = "wecom"
 	VCS   = "vcs"
 	Cron  = "cron"
 )
 
-var known = []string{DPMS, Wecom, VCS, Cron}
+var known = []string{Wecom, VCS, Cron}
 
 // ErrDisabled is returned by every stub in the skeleton.
 var ErrDisabled = errors.New("plugin: disabled in skeleton")
@@ -62,7 +61,7 @@ type Notifier interface {
 	Notify(ctx context.Context, title, body string) error
 }
 
-// StoryTracker binds a run to an external work-item system (e.g. DPMS).
+// StoryTracker binds a run to an external work-item system.
 type StoryTracker interface {
 	EnsureStory(ctx context.Context, title string) (string, error)
 }

@@ -58,7 +58,7 @@ func TestValidateResultInvariant(t *testing.T) {
 func TestBuildEnv(t *testing.T) {
 	t.Setenv("http_proxy", "http://dead-proxy.invalid:7897")
 	t.Setenv("HTTPS_PROXY", "http://dead-proxy.invalid:7897")
-	tk := &ticket.Ticket{Slug: "s", Title: "t", DPMS: "none", TestCmd: "true", Repo: "/repo", Scope: []string{"a", "b"}}
+	tk := &ticket.Ticket{Slug: "s", Title: "t", TestCmd: "true", Repo: "/repo", Scope: []string{"a", "b"}}
 	env := BuildEnv(tk, "/ws", "")
 	joined := strings.Join(env, "\n")
 	if strings.Contains(joined, "http_proxy=") || strings.Contains(joined, "HTTPS_PROXY=") {
@@ -69,8 +69,7 @@ func TestBuildEnv(t *testing.T) {
 	}
 	if !strings.Contains(joined, "DEVAGENT_TICKET_SLUG=s") || !strings.Contains(joined, "DEVAGENT_REPO=/repo") ||
 		!strings.Contains(joined, "DEVAGENT_SCOPE=a,b") || !strings.Contains(joined, "DEVAGENT_WORKSPACE=/ws") ||
-		!strings.Contains(joined, "DEVAGENT_TEST_CMD=true") || !strings.Contains(joined, "DEVAGENT_TICKET_TITLE=t") ||
-		!strings.Contains(joined, "DEVAGENT_DPMS=none") {
+		!strings.Contains(joined, "DEVAGENT_TEST_CMD=true") || !strings.Contains(joined, "DEVAGENT_TICKET_TITLE=t") {
 		t.Errorf("DEVAGENT_* env incomplete:\n%s", joined)
 	}
 	env2 := BuildEnv(tk, "/ws", "custom.local")
@@ -88,7 +87,7 @@ func TestScriptAdapter(t *testing.T) {
 		"printf 'the file\\n' > README.md\n" +
 		"export GIT_AUTHOR_DATE='2026-12-24T12:00:00+08:00' GIT_COMMITTER_DATE='2026-12-24T12:00:00+08:00'\n" +
 		"git add README.md\n" +
-		"git -c user.name=devagent -c user.email=devagent@example.invalid commit -q -m '[DPMS 1] fix: typo'\n"
+		"git -c user.name=devagent -c user.email=devagent@example.invalid commit -q -m 'fix: typo'\n"
 	_ = os.WriteFile(script, []byte(body), 0o755)
 	tk := &ticket.Ticket{Slug: "s", Repo: repo, TestCmd: "true"}
 	a := &ScriptAdapter{Script: script}

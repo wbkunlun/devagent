@@ -9,7 +9,7 @@ import (
 func TestRegistryDefaultsAllOff(t *testing.T) {
 	r := NewRegistry()
 	names := r.Names()
-	if len(names) != 4 {
+	if len(names) != 3 {
 		t.Fatalf("names = %v", names)
 	}
 	for _, n := range names {
@@ -23,11 +23,11 @@ func TestRegistryDefaultsAllOff(t *testing.T) {
 	if err := r.Enable("nope"); !errors.Is(err, ErrUnknown) {
 		t.Errorf("enable unknown err = %v", err)
 	}
-	if err := r.Enable(DPMS); err != nil {
+	if err := r.Enable(Wecom); err != nil {
 		t.Fatal(err)
 	}
-	if !r.Enabled(DPMS) {
-		t.Errorf("dpms should be enabled now")
+	if !r.Enabled(Wecom) {
+		t.Errorf("wecom should be enabled now")
 	}
 	// Names returns a copy (mutating it can't affect the registry).
 	names[0] = "mutated"
