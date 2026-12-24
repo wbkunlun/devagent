@@ -14,6 +14,8 @@ import (
 // HTTPClient is an Anthropic-compatible Messages API client behind the
 // llm.Client seam. BaseURL is the API root without /v1 (e.g.
 // http://127.0.0.1:3425). Credentials are caller-injected and never logged.
+// An empty APIKey sends the request without auth — deliberate, so keyless
+// local proxies keep working.
 type HTTPClient struct {
 	BaseURL   string
 	APIKey    string
@@ -60,7 +62,8 @@ func (c *HTTPClient) Complete(ctx context.Context, req Request) (Response, error
 	if strings.TrimSpace(c.BaseURL) == "" {
 		return Response{}, errors.New("llm: http client requires a base URL")
 	}
-	body := httpRequest{Model: req.Model, MaxTokens: c.MaxTokens, System: req.System}
+	// messages is a required array: always emit [] rather than null.
+	body := httpRequest{Model: req.Model, MaxTokens: c.MaxTokens, System: req.System, Messages: []httpMessage{}}
 	if body.MaxTokens == 0 {
 		body.MaxTokens = 1024
 	}
@@ -81,7 +84,7 @@ func (c *HTTPClient) Complete(ctx context.Context, req Request) (Response, error
 	url := strings.TrimRight(c.BaseURL, "/") + "/v1/messages"
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
 	if err != nil {
-		return Response{}, err
+		return Response{}, fmt.Errorf("llm: new request: %w", err)
 	}
 	hr.Header.Set("content-type", "application/json")
 	hr.Header.Set("anthropic-version", "2023-06-01")
@@ -97,9 +100,18 @@ func (c *HTTPClient) Complete(ctx context.Context, req Request) (Response, error
 		return Response{}, fmt.Errorf("llm: http: %w", err)
 	}
 	defer resp.Body.Close()
-	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	// Read cap+1 so an over-cap body is detected instead of silently
+	// truncated into a confusing JSON error. The non-2xx path drains the
+	// body (bounded by the same cap) for connection reuse.
+	rb, readErr := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
 	if resp.StatusCode/100 != 2 {
 		return Response{}, fmt.Errorf("llm: status %d: %s", resp.StatusCode, strings.TrimSpace(string(rb)))
+	}
+	if readErr != nil {
+		return Response{}, fmt.Errorf("llm: read response: %w", readErr)
+	}
+	if len(rb) > 4<<20 {
+		return Response{}, fmt.Errorf("llm: response exceeds 4MiB cap (%d bytes)", len(rb))
 	}
 	var out httpResponse
 	if err := json.Unmarshal(rb, &out); err != nil {
