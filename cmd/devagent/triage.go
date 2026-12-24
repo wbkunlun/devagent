@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/wbkunlun/devagent/internal/config"
+	"github.com/wbkunlun/devagent/internal/notify"
+	"github.com/wbkunlun/devagent/internal/queue"
 	"github.com/wbkunlun/devagent/internal/state"
 	"github.com/wbkunlun/devagent/internal/triage"
 )
@@ -22,6 +25,8 @@ func cmdTriage(args []string) int {
 	findingsPath := fs.String("findings", "-", "findings JSON file ('-' = stdin)")
 	nowStr := fs.String("now", "", "inject clock (RFC3339)")
 	cooldown := fs.Int("model-cooldown-rounds", -1, "override model_cooldown_rounds")
+	apply := fs.Bool("apply", false, "execute decisions against the queue/outbox")
+	queueRoot := fs.String("queue-root", "", "override queue_root")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -73,11 +78,32 @@ func cmdTriage(args []string) int {
 	if *cooldown >= 0 {
 		cd = *cooldown
 	}
+	innerEsc := &triage.AuditEscalator{Store: st, Audit: audit}
+	var esc triage.Escalator = innerEsc
+	var q *queue.Queue
+	var outbox *notify.Outbox
+	if *apply {
+		root := cfg.QueueRoot
+		if *queueRoot != "" {
+			root = *queueRoot
+		}
+		q, err = queue.Open(root, clk.Now, audit)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "devagent triage:", err)
+			return 1
+		}
+		outbox, err = notify.Open(filepath.Join(cfg.StateDir, "outbox"), clk.Now)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "devagent triage:", err)
+			return 1
+		}
+		esc = &triage.NotifyingEscalator{Inner: innerEsc, Outbox: outbox}
+	}
 	eng := triage.NewEngine(
 		triage.Config{CooldownRounds: cd, DefaultSnoozeH: 12},
 		triage.DefaultRules(),
 		&triage.StubJudge{},
-		&triage.AuditEscalator{Store: st, Audit: audit},
+		esc,
 		st, audit,
 	)
 	decs, err := eng.RunRound(context.Background(), findings)
@@ -88,9 +114,18 @@ func cmdTriage(args []string) int {
 	if decs == nil {
 		decs = []triage.Decision{}
 	}
+	var applied []triage.Applied
+	if *apply && len(decs) > 0 {
+		applied, err = triage.Apply(context.Background(), triage.ActionDeps{Queue: q, Store: st, Audit: audit}, findings, decs)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "devagent triage:", err)
+			return 1
+		}
+	}
 	out := struct {
 		Decisions []triage.Decision `json:"decisions"`
-	}{Decisions: decs}
+		Applied   []triage.Applied  `json:"applied,omitempty"`
+	}{Decisions: decs, Applied: applied}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(b))
 	return 0

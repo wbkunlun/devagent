@@ -3,10 +3,14 @@ package triage
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wbkunlun/devagent/internal/notify"
+	"github.com/wbkunlun/devagent/internal/queue"
 	"github.com/wbkunlun/devagent/internal/state"
 )
 
@@ -331,5 +335,62 @@ func TestDuplicateImpMarkedSeenAfterDecision(t *testing.T) {
 	decs2, err := eng.RunRound(context.Background(), []Finding{{Kind: "imp", ID: "imp-77", At: cur}})
 	if err != nil || len(decs2) != 1 || decs2[0].Op != "reject" || decs2[0].ByRule != RuleDuplicate {
 		t.Fatalf("second occurrence should hit duplicate_reject: %+v err=%v", decs2, err)
+	}
+}
+
+func TestApplyDecisions(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	st, audit := newStore(t, now)
+	q, err := queue.Open(t.TempDir(), func() time.Time { return now }, audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	tkText := "---\ntitle: 失败样本\nrepo: " + repo + "\ntest_cmd: true\nscope: README.md\npriority: 1\nteam: off\nscale: S\ncreated: 2026-12-24\n---\n\n## 需求描述\n修复。\n\n## 验收标准\n- [ ] 通过\n\n### 不做\n- 不改 A\n- 不改 B\n"
+	if err := os.WriteFile(filepath.Join(q.Root, "failed", "2026-12-24-slug-1.md"), []byte(tkText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings := []Finding{{Kind: "timeout", ID: "slug-1", At: now}}
+	decs := []Decision{{Op: "requeue", ByRule: RuleTimeout, FindingID: "slug-1"}, {Op: "escalate", SnoozeH: 12, ByRule: RuleOverload, FindingID: "slug-1"}}
+	applied, err := Apply(context.Background(), ActionDeps{Queue: q, Store: st, Audit: audit}, findings, decs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 2 || applied[0].Result != "ok" {
+		t.Errorf("applied = %+v", applied)
+	}
+	if _, err := os.Stat(filepath.Join(q.Root, "pending", "2026-12-24-slug-1.md")); err != nil {
+		t.Errorf("requeue action did not move ticket: %v", err)
+	}
+	recs, _ := audit.Records()
+	found := false
+	for _, r := range recs {
+		if r.Event == "triage_applied" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("triage_applied audit missing")
+	}
+}
+
+func TestNotifyingEscalatorWritesOutbox(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	st, audit := newStore(t, now)
+	ob, err := notify.Open(filepath.Join(t.TempDir(), "outbox"), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	esc := &NotifyingEscalator{Inner: &AuditEscalator{Store: st, Audit: audit}, Outbox: ob}
+	if err := esc.Escalate(Finding{Kind: "overload", ID: "o1"}, Decision{Op: "escalate", Reason: "human needed"}, 12); err != nil {
+		t.Fatal(err)
+	}
+	if !st.IsSnoozed("overload:o1") {
+		t.Error("inner escalator should record snooze")
+	}
+	b, _ := os.ReadFile(filepath.Join(ob.Dir, "outbox.jsonl"))
+	if !strings.Contains(string(b), "overload/o1") || !strings.Contains(string(b), "human needed") {
+		t.Errorf("outbox content = %q", b)
 	}
 }

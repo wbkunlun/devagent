@@ -21,7 +21,7 @@ import (
 // ErrLocked is returned by Lock when another holder owns the lock.
 var ErrLocked = errors.New("queue: lock already held")
 
-var stateDirs = []string{"pending", "work", "done", "failed", "paused", "changed", "reports"}
+var stateDirs = []string{"pending", "work", "done", "failed", "failed-archive", "paused", "changed", "reports"}
 
 // Queue is the ticket queue rooted at Root.
 type Queue struct {
@@ -250,6 +250,53 @@ func (q *Queue) move(t *ticket.Ticket, from, to, ev string, extra map[string]any
 		data[k] = v
 	}
 	q.audit(ev, data)
+	return nil
+}
+
+func (q *Queue) findFile(dir, slug string) (string, bool) {
+	entries, err := os.ReadDir(q.dir(dir))
+	if err != nil {
+		return "", false
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		if ticket.SlugFromFilename(e.Name()) == slug {
+			return e.Name(), true
+		}
+	}
+	return "", false
+}
+
+// RequeueFailed moves failed/<slug>.md back to pending/ (a triage requeue).
+func (q *Queue) RequeueFailed(slug string) error {
+	name, ok := q.findFile("failed", slug)
+	if !ok {
+		return fmt.Errorf("queue: no failed ticket with slug %q", slug)
+	}
+	if err := os.Rename(filepath.Join(q.dir("failed"), name), filepath.Join(q.dir("pending"), name)); err != nil {
+		return err
+	}
+	q.audit("triage_requeue", map[string]any{"slug": slug, "file": name})
+	return nil
+}
+
+// ArchiveFailed moves failed/<slug>.md into failed-archive/<YYYY-MM-DD>/.
+func (q *Queue) ArchiveFailed(slug string) error {
+	name, ok := q.findFile("failed", slug)
+	if !ok {
+		return fmt.Errorf("queue: no failed ticket with slug %q", slug)
+	}
+	day := q.Clock().Format("2006-01-02")
+	dstDir := filepath.Join(q.dir("failed-archive"), day)
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(filepath.Join(q.dir("failed"), name), filepath.Join(dstDir, name)); err != nil {
+		return err
+	}
+	q.audit("triage_archive", map[string]any{"slug": slug, "file": name, "day": day})
 	return nil
 }
 

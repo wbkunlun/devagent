@@ -344,3 +344,37 @@ func TestFreshnessSkipFutureMtime(t *testing.T) {
 		t.Errorf("future mtime relative to the injected clock must not count as fresh")
 	}
 }
+
+func TestRequeueFailedAndArchiveFailed(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	q, audit := setupQueue(t, now)
+	repo := mkGitRepo(t)
+	for _, n := range []string{"2026-12-24-t1.md", "2026-12-24-t2.md"} {
+		if err := os.WriteFile(filepath.Join(q.Root, "failed", n), []byte(validTicket(repo, "修复"+n[:4], "2026-12-24", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := q.RequeueFailed("t1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(q.Root, "pending", "2026-12-24-t1.md")); err != nil {
+		t.Errorf("requeue did not move to pending: %v", err)
+	}
+	if err := q.ArchiveFailed("t2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(q.Root, "failed-archive", "2026-12-24", "2026-12-24-t2.md")); err != nil {
+		t.Errorf("archive did not move to failed-archive/<day>/: %v", err)
+	}
+	if err := q.RequeueFailed("nope"); err == nil {
+		t.Error("missing slug must error")
+	}
+	recs, _ := audit.Records()
+	seens := map[string]bool{}
+	for _, r := range recs {
+		seens[r.Event] = true
+	}
+	if !seens["triage_requeue"] || !seens["triage_archive"] {
+		t.Errorf("audit events missing: %v", seens)
+	}
+}
