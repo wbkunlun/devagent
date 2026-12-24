@@ -353,6 +353,17 @@ func TestCliAdapterFailureModes(t *testing.T) {
 		t.Errorf("missing TASK_OK must mark Done=false with a gap: %+v", rs4)
 	}
 	_ = silent.Cleanup(context.Background(), ws4)
+	// TASK_OKAY is not TASK_OK: the confirmation must be an exact match.
+	ws5 := t.TempDir()
+	prefix := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "echo 'TASK_OKAY mostly'\n")}}
+	if err := prefix.Prepare(context.Background(), tk, ws5); err != nil {
+		t.Fatal(err)
+	}
+	rs5, _ := prefix.Run(context.Background(), tk, ws5)
+	if rs5.Done || len(rs5.Gaps) == 0 {
+		t.Errorf("TASK_OKAY must not count as TASK_OK: %+v", rs5)
+	}
+	_ = prefix.Cleanup(context.Background(), ws5)
 	// timeout must kill the process group and return quickly
 	ws3 := t.TempDir()
 	slow := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "sleep 30\n")}}
@@ -403,6 +414,48 @@ func TestCliAdapterStaleWorktreeRecovery(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(ws, "repo")); err == nil {
 		t.Errorf("worktree must be removed by cleanup")
 	}
+}
+
+func TestCliAdapterEnvPassDedup(t *testing.T) {
+	repo := newRepo(t)
+	ws := t.TempDir()
+	// Go's os/exec dedups a duplicate Env last-wins, so a naive EnvPass entry
+	// for an already-built variable (allowlist PATH, NO_PROXY, DEVAGENT_*)
+	// would silently REPLACE the hardened value with the raw parent value.
+	// Skipped EnvPass names must leave the built env intact: the child must
+	// still see the configured NO_PROXY, not the parent's. /usr/bin/env dumps
+	// its raw environ to stdout, which the adapter captures in the agent log.
+	t.Setenv("NO_PROXY", "dedup-probe.invalid")
+	a := &CliAdapter{Command: []string{"/usr/bin/env"}, EnvPass: []string{"PATH", "NO_PROXY"}}
+	tk := &ticket.Ticket{Slug: "dedup", Repo: repo}
+	if err := a.Prepare(context.Background(), tk, ws); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := a.Run(context.Background(), tk, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logb, rerr := os.ReadFile(rs.Evidence)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	want := "NO_PROXY=" + DefaultNoProxy
+	found := false
+	for _, ln := range strings.Split(string(logb), "\n") {
+		if strings.HasPrefix(ln, "NO_PROXY=") {
+			found = true
+			if ln != want {
+				t.Errorf("child NO_PROXY = %q, want %q (EnvPass must not override the built env)", ln, want)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("NO_PROXY missing from the child env")
+	}
+	if !strings.Contains(string(logb), "PATH=") {
+		t.Errorf("PATH missing from the child env")
+	}
+	_ = a.Cleanup(context.Background(), ws)
 }
 
 func TestCliAdapterEnvPassAndPromptSubstitution(t *testing.T) {

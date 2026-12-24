@@ -214,7 +214,9 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 	// Cleanup after diff extraction: CliAdapter removes the worktree here, the
 	// diff and changed files are already captured for review/archive.
 	if r.Adapter != nil {
-		_ = r.Adapter.Cleanup(context.Background(), ws)
+		if cerr := r.Adapter.Cleanup(context.Background(), ws); cerr != nil {
+			r.audit("cleanup_error", map[string]any{"slug": t.Slug, "error": cerr.Error()})
+		}
 	}
 	reportPath := r.reportPath(t)
 

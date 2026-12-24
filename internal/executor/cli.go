@@ -84,13 +84,15 @@ func (a *CliAdapter) Run(ctx context.Context, t *ticket.Ticket, ws string) (Exec
 	cmd := exec.CommandContext(ctx, a.Command[0], args...)
 	cmd.Dir = wt
 	env := BuildEnv(t, ws, a.NoProxy)
-	allowlisted := map[string]bool{}
-	for _, k := range EnvAllowlist {
-		allowlisted[k] = true
+	present := map[string]bool{}
+	for _, kv := range env {
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			present[kv[:i]] = true
+		}
 	}
 	for _, k := range a.EnvPass {
-		if allowlisted[k] {
-			continue // SafeEnv already inherited it; a second entry would be a duplicate key
+		if present[k] {
+			continue // already built in (allowlist, NO_PROXY, DEVAGENT_*); appending it would override the hardened value
 		}
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
@@ -122,19 +124,22 @@ func (a *CliAdapter) Run(ctx context.Context, t *ticket.Ticket, ws string) (Exec
 		return res, nil
 	}
 	last := lastNonEmptyLine(buf.String())
-	if strings.HasPrefix(last, "TASK_FAILED") {
+	// Strict protocol: exactly one bare TASK_OK line counts as done — a prefix
+	// match would also accept TASK_OKAY or prose starting with TASK_OK.
+	// TASK_FAILED may carry ": <reason>". An exit 0 without the confirmation
+	// line (truncated reply, silent death) is an unknown, not a success.
+	switch {
+	case strings.HasPrefix(last, "TASK_FAILED"):
 		res.Done = false
 		res.Gaps = append(res.Gaps, last)
 		return res, nil
-	}
-	// Strict protocol: only an explicit TASK_OK line counts as done. An exit 0
-	// without it (truncated reply, silent death) is an unknown, not a success.
-	if !strings.HasPrefix(last, "TASK_OK") {
+	case last == "TASK_OK":
+		res.Done = true
+	default:
 		res.Done = false
 		res.Gaps = append(res.Gaps, "agent did not confirm TASK_OK: "+last)
 		return res, nil
 	}
-	res.Done = true
 	if sha, e := GitHead(ctx, wt); e == nil && sha != "" {
 		res.CommitSHA = sha
 		if t.Slug != "" {
@@ -154,9 +159,10 @@ func (a *CliAdapter) Cleanup(ctx context.Context, ws string) error {
 	if repo == "" {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "remove", "--force", filepath.Join(ws, "repo"))
+	wt := filepath.Join(ws, "repo")
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "remove", "--force", wt)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("executor: remove worktree: %v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("executor: remove worktree %s: %w: %s", wt, err, strings.TrimSpace(string(out)))
 	}
 	_ = os.Remove(filepath.Join(ws, "worktree.repo"))
 	return nil
