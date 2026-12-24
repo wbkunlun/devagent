@@ -31,6 +31,8 @@
 | 降级计数（MODEL_FAIL_COOLDOWN_ROUNDS） | 分诊模型连续失败 N 轮内不再重试（状态记数），全走确定性规则 |
 | 复盘 accept/reject 证据制 | `retro.Item{Status,Evidence}`：reject 必须带 `file:line` 级理由（校验器强制），accept 生成成批实施票据 |
 | NO_PROXY 代理陷阱（runner :13-16 整夜全线失败教训） | 执行器 env 构建显式管理代理/NO_PROXY，文档化 + 审计事件记录生效值 |
+| **独立审查分离（2026-12-24 opsagent PR#10/11 实战）** | `review.Reviewer` 独立审查阶段：**作者≠审查者**——runner 在执行后拉独立 reviewer（全新上下文，只读），verdict 控制归档去向（approve→done / request-changes→修复轮）；审查发现强制落 `retro` 台账，不许只留在会话里 |
+| **错两次写成检查器（poteto 元规则）** | `retro.Item.Recurrences` 计数：同一 finding 类第 2 次出现 → 自动生成「门禁候选」改进项（人工裁决后实施为 gate/checker）——opsagent `check_deps.sh` 即此机制首例（独立审查发现→检查脚本） |
 
 ## 3. 目录与包
 
@@ -45,7 +47,8 @@ devagent/  (module github.com/wbkunlun/devagent)
 │   ├── executor/          Adapter 接口：Prepare/Run/Cleanup；ScriptAdapter（跑配置脚本，骨架默认）；CliAdapter 留位
 │   ├── triage/            Rule 表驱动引擎 + ModelJudge 接口（桩）+ Escalator（无 snooze 参数不可调）+ 降级计数
 │   ├── state/             JSON 状态落盘（tmp+rename+0600）+ 审计 JSONL 独立哈希链（opsagent store 模式复用）
-│   ├── retro/             改进台账：Item 状态机（open/accepted/rejected）、reject 证据校验、批次票据生成
+│   ├── review/            独立审查阶段：Reviewer 接口（全新上下文/只读）+ Finding 模型 + verdict→归档闸 + 发现强制落台账
+│   ├── retro/             改进台账：Item 状态机（open/accepted/rejected）+ Recurrences 计数（错两次→门禁候选）+ reject 证据校验 + 批次票据生成
 │   └── plugin/            插件接口位+stub（dpms/wecom/vcs/cron 默认全关，feature-gate 常量）
 ├── eval/                  回放评测一等公民：cases/ + fixtures/（合成票据+合成仓库+假执行脚本）
 ├── scripts/               check_secrets（域名+IP 同级）/ check_agents_md / check_clock
@@ -143,13 +146,53 @@ func (e *Engine) RunRound(ctx context.Context, findings []Finding) ([]Decision, 
 // 顺序：确定性规则 →（全 Skip 的）ModelJudge → 降级计数（连续失败 N 轮跳过模型）→ escalate 必 snooze
 ```
 
+### internal/review（独立审查阶段——自我提升的入口）
+```go
+// 铁律：作者≠审查者。Reviewer 必须以独立上下文运行（骨架默认 StubReviewer=
+// 确定性核查器；真 agent reviewer 经子进程适配器跑，doc.go 声明独立进程语义）。
+// Reviewer 只读：不修改工作区、不 commit、不 push——产出只有 Findings+Verdict。
+type ReviewInput struct {
+    Ticket   *ticket.Ticket
+    Diff     string        // 本次产物 diff（runner 提取）
+    Report   string        // ExecResult 报告与验证产物路径
+    AuditRef string        // 审计链位置（reviewer 可复核）
+}
+type ReviewFinding struct {
+    Severity  string // blocking|major|minor|nit
+    Loc       string // file:line（强制形态，审查发现必须可定位）
+    Issue     string
+    Suggestion string
+}
+type Verdict string // approve | request_changes
+type ReviewResult struct {
+    Verdict  Verdict
+    Findings []ReviewFinding
+    Reviewer string // reviewer 标识（独立归因）
+}
+type Reviewer interface {
+    Review(ctx context.Context, in ReviewInput) (ReviewResult, error)
+}
+// StubReviewer：确定性核查器（骨架默认）——审计链 Verify、报告含 slug、
+// scope 白名单越界检测、验收命令产物存在性；全部机器可判定
+// SubprocessReviewer：留位（无头 agent 子进程；独立进程=独立会话，不给作者上下文）
+// runner 接线：verdict=request_changes → 计入失败轮 + Findings 逐条落 retro 台账；
+// verdict=approve 且 Findings 非空 → Findings 落台账（approve 不等于零发现）
+```
+
 ### internal/state + internal/retro + internal/plugin
 ```go
 type Store struct{ /* path */ }   // Load/Save：tmp+rename+chmod0600；内容含 Snooze/LastEscalate/Cooldown
 type Audit struct{ Dir string }   // JSONL 独立哈希链（复用 opsagent store 模式）+ Verify
-type Item struct{ ID, Title string; Status string /*open|accepted|rejected*/; Evidence string }
+type Item struct {
+    ID, Title string
+    Status    string   // open|accepted|rejected
+    Evidence  string   // file:line 形态（reject 强制）
+    Recurrences int    // 同类 finding 出现次数——错两次写成检查器的计数器
+}
 func (i *Item) Reject(reason string) error  // reason 必须含 file:line 形态，否则 error（证据制）
 func Batch(items []Item) *ticket.Ticket     // accepted → 成批实施票据
+// Record(finding) → 同类 Item 已存在则 Recurrences++；==2 时自动生成
+// 「门禁候选」改进项（人工裁决后实施为 gate/checker——opsagent check_deps.sh 先例）
 type Registry struct{}                       // 插件注册：feature-gate 常量全 false 默认；Enable(name) 显式开
 ```
 
@@ -159,10 +202,12 @@ fixture：`eval/fixtures/simple-fix/`——合成 git 仓库 + 一张合规格�
 
 `make replay` 全链路（注入时钟、TQ 根指向临时目录）：
 1. `lint` 票据 → 0 Error；同时 lint 一张**坏票据**（无验收勾选）→ 恰好 1 Error（门禁证明自己会拦）
-2. queue.Load → Claim → runner（ScriptAdapter）→ 验收命令绿 → commit → push=skipped → Done 归档 done/
-3. triage 对合成 finding（timeout 类）走确定性规则 → Decision{requeue}；对 escalate 决策验证 snooze 强制（编译期+运行期双证）
-4. 断言：归档位置正确、审计 JSONL 哈希链 Verify 过、报告名含 slug、两次回放字节级一致
-5. **坏票据进不了队列**（queue.Load 自动 lint，Error>0 → Park 到 paused/ 并留审计）
+2. queue.Load → Claim → runner（ScriptAdapter）→ 验收命令绿 → commit → push=skipped
+3. **独立审查闸**：StubReviewer 核查（审计链 Verify/slug/scope/产物）→ verdict=approve → Done 归档；另一合成场景 verdict=request_changes（scope 越界 finding）→ Findings 落 retro 台账 + 归档去向 changed/
+4. triage 对合成 finding（timeout 类）走确定性规则 → Decision{requeue}；对 escalate 决策验证 snooze 强制（编译期+运行期双证）
+5. 断言：归档位置正确、审计 JSONL 哈希链 Verify 过、报告名含 slug、两次回放字节级一致
+6. **坏票据进不了队列**（queue.Load 自动 lint，Error>0 → Park 到 paused/ 并留审计）
+7. **错两次→门禁候选**：同一 finding 类 Record 两次 → 台账自动出现「门禁候选」项（断言）
 
 ## 6. CI 门禁（七 job，与 opsagent 同构）
 
@@ -180,3 +225,6 @@ lint（gofmt/vet/clock：internal 禁直调 time.Now）/ test / replay / coverag
 8. 密钥红线：内网域名与 IP 同级（check_secrets denylist 含 webank/stgwebank/weoa 域名形态）
 9. plugins 默认全关：`go build` 后二进制不含任何插件实现（import 图断言）
 10. Agent PR 贴回放报告与审计产物路径（人工审查只看验证产物）
+11. **审查独立性**：Reviewer 实现不得接收作者上下文/不得持有写权限（接口签名层面：ReviewInput 不含工作区写句柄）——SubprocessReviewer 文档写明独立进程语义
+12. **发现必须落台账**：ReviewResult.Findings 非空时 runner 若未调 retro.Record → 审计 WARN + 回放断言红（发现丢失=管道漏洞）
+13. **approve≠零发现**：Findings 非空且 verdict=approve 的用例必须落台账（审查发现与归档去向解耦）
