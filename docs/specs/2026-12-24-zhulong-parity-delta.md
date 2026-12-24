@@ -21,6 +21,10 @@
 ## 边界（仍未做）
 
 见计划末尾「后续」。审查仍默认 `StubReviewer`（`--review api` 在 P1 Task 6）。
+- `push_on_green` 与 worktree 适配器互斥：Cleanup 已在差异提取后移除 worktree，
+  push 阶段若对 workdir 执行 `git push` 会失败；push/PR 策略整体在「后续」。
+- `adapter.kind=cli` 缺 `adapter.command` 在 config 加载期（`config.Validate`）即报错
+  （`devagent run` rc=1），不是运行期 rc=2；`buildAdapter` 的同名校验仅作兜底。
 
 ## 手动试跑（受控，单张票）
 
