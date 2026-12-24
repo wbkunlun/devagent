@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wbkunlun/devagent/internal/ticket"
 )
@@ -127,19 +128,6 @@ func TestScriptAdapter(t *testing.T) {
 	// Empty script config errors at Prepare.
 	if err := (&ScriptAdapter{}).Prepare(context.Background(), tk, ws); err == nil {
 		t.Error("empty script must error")
-	}
-}
-
-func TestCliAdapterPlaceholder(t *testing.T) {
-	a := CliAdapter{Command: []string{"true"}}
-	if err := a.Prepare(context.Background(), &ticket.Ticket{}, ""); err != ErrNotImplemented {
-		t.Errorf("prepare err = %v", err)
-	}
-	if _, err := a.Run(context.Background(), &ticket.Ticket{}, ""); err != ErrNotImplemented {
-		t.Errorf("run err = %v", err)
-	}
-	if err := a.Cleanup(context.Background(), ""); err != ErrNotImplemented {
-		t.Errorf("cleanup err = %v", err)
 	}
 }
 
@@ -264,5 +252,155 @@ func TestRunTestCmdInUsesGivenDir(t *testing.T) {
 	}
 	if rc, _ := RunTestCmdIn(context.Background(), tk, repo); rc == 0 {
 		t.Errorf("gate must fail in the repo dir (no marker)")
+	}
+}
+
+func writeFakeAgent(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "fake-agent.sh")
+	if err := os.WriteFile(p, []byte("#!/bin/bash\nset -euo pipefail\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const fakeAgentBody = `cat >/dev/null   # consume stdin prompt
+printf 'the file\n' > README.md
+export GIT_AUTHOR_DATE='2026-12-24T12:00:00+08:00' GIT_COMMITTER_DATE='2026-12-24T12:00:00+08:00'
+git add README.md
+git -c user.name=devagent -c user.email=devagent@example.invalid commit -q -m 'fix: typo'
+echo TASK_OK
+`
+
+func TestCliAdapterWorktreeRun(t *testing.T) {
+	repo := newRepo(t)
+	ws := t.TempDir()
+	tk := &ticket.Ticket{Slug: "simple-fix", Title: "修复拼写", Repo: repo, TestCmd: "grep -q 'the file' README.md", Scope: []string{"README.md"}, Acceptance: []string{"README.md 已修"}, NotDo: []string{"不改 A", "不改 B"}}
+	a := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, fakeAgentBody)}}
+	if err := a.Prepare(context.Background(), tk, ws); err != nil {
+		t.Fatal(err)
+	}
+	wt := a.Workdir(tk, ws)
+	if _, err := os.Stat(filepath.Join(wt, "README.md")); err != nil {
+		t.Fatalf("worktree not created: %v", err)
+	}
+	rs, err := a.Run(context.Background(), tk, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rs.Done || rs.CommitSHA == "" || rs.PushStatus != PushSkippedAgentOnly {
+		t.Fatalf("result = %+v", rs)
+	}
+	logb, err := os.ReadFile(rs.Evidence)
+	if err != nil || !strings.Contains(string(logb), "TASK_OK") {
+		t.Errorf("agent log missing TASK_OK: %v %q", err, logb)
+	}
+	// main checkout untouched; branch keeps the commit after cleanup
+	if b, _ := os.ReadFile(filepath.Join(repo, "README.md")); !strings.Contains(string(b), "teh file") {
+		t.Errorf("main checkout must stay untouched: %q", b)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("worktree dir missing before cleanup")
+	}
+	if err := a.Cleanup(context.Background(), ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); err == nil {
+		t.Errorf("worktree dir must be removed by cleanup")
+	}
+	sha := gitRun(t, repo, "rev-parse", "devagent/simple-fix")
+	if sha != rs.CommitSHA {
+		t.Errorf("branch devagent/simple-fix = %s, want %s", sha, rs.CommitSHA)
+	}
+}
+
+func TestCliAdapterFailureModes(t *testing.T) {
+	repo := newRepo(t)
+	ws := t.TempDir()
+	tk := &ticket.Ticket{Slug: "x", Repo: repo}
+	// exit 3
+	bad := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "exit 3\n")}}
+	if err := bad.Prepare(context.Background(), tk, ws); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := bad.Run(context.Background(), tk, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.Done || rs.Diagnosis != "" || len(rs.Gaps) == 0 {
+		t.Errorf("failed cli run = %+v", rs)
+	}
+	_ = bad.Cleanup(context.Background(), ws)
+	// TASK_FAILED line
+	ws2 := t.TempDir()
+	tf := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "echo 'TASK_FAILED: broken'\n")}}
+	if err := tf.Prepare(context.Background(), tk, ws2); err != nil {
+		t.Fatal(err)
+	}
+	rs2, _ := tf.Run(context.Background(), tk, ws2)
+	if rs2.Done || len(rs2.Gaps) == 0 {
+		t.Errorf("TASK_FAILED should mark Done=false: %+v", rs2)
+	}
+	_ = tf.Cleanup(context.Background(), ws2)
+	// timeout must kill the process group and return quickly
+	ws3 := t.TempDir()
+	slow := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "sleep 30\n")}}
+	if err := slow.Prepare(context.Background(), tk, ws3); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var rs3 ExecResult
+	done := make(chan struct{})
+	go func() {
+		rs3, _ = slow.Run(ctx, tk, ws3)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Errorf("timeout did not kill quickly")
+	}
+	if rs3.Done {
+		t.Errorf("timed out run must not be Done")
+	}
+	_ = slow.Cleanup(context.Background(), ws3)
+}
+
+func TestCliAdapterEnvPassAndPromptSubstitution(t *testing.T) {
+	repo := newRepo(t)
+	ws := t.TempDir()
+	t.Setenv("DEMO_GATEWAY_TOKEN", "tok-123")
+	script := writeFakeAgent(t, "printf '%s' \"${DEMO_GATEWAY_TOKEN:-missing}\" > passed.txt\nprintf '%s' \"$1\" > prompt_arg.txt\ncat > stdin.txt\n")
+	a := &CliAdapter{Command: []string{"/bin/bash", script, "{{PROMPT}}"}, EnvPass: []string{"DEMO_GATEWAY_TOKEN"}}
+	tk := &ticket.Ticket{Slug: "env", Repo: repo, Title: "修复拼写", TestCmd: "true", Scope: []string{"README.md"}, Acceptance: []string{"a"}, NotDo: []string{"b", "c"}}
+	if err := a.Prepare(context.Background(), tk, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Run(context.Background(), tk, ws); err != nil {
+		t.Fatal(err)
+	}
+	wt := a.Workdir(tk, ws)
+	if b, _ := os.ReadFile(filepath.Join(wt, "passed.txt")); string(b) != "tok-123" {
+		t.Errorf("EnvPass did not forward var: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, "prompt_arg.txt")); !strings.Contains(string(b), "修复拼写") {
+		t.Errorf("{{PROMPT}} substitution missing: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, "stdin.txt")); len(b) != 0 {
+		t.Errorf("prompt must not also go to stdin when {{PROMPT}} was substituted")
+	}
+	// default mode: prompt on stdin
+	ws2 := t.TempDir()
+	script2 := writeFakeAgent(t, "cat > prompt_stdin.txt\n")
+	a2 := &CliAdapter{Command: []string{"/bin/bash", script2}}
+	if err := a2.Prepare(context.Background(), tk, ws2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a2.Run(context.Background(), tk, ws2); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(a2.Workdir(tk, ws2), "prompt_stdin.txt")); !strings.Contains(string(b), "修复拼写") {
+		t.Errorf("stdin prompt missing: %q", b)
 	}
 }

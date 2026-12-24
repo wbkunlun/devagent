@@ -693,3 +693,49 @@ func TestRunnerUsesAdapterWorkspaceDir(t *testing.T) {
 		t.Fatalf("gate should pass in adapter workdir, summary=%+v", sum)
 	}
 }
+
+func runnerWriteFakeAgent(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "fake-agent.sh")
+	if err := os.WriteFile(p, []byte("#!/bin/bash\nset -euo pipefail\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const runnerFakeAgentBody = `cat >/dev/null   # consume stdin prompt
+printf 'the file\n' > README.md
+export GIT_AUTHOR_DATE='2026-12-24T12:00:00+08:00' GIT_COMMITTER_DATE='2026-12-24T12:00:00+08:00'
+git add README.md
+git -c user.name=devagent -c user.email=devagent@example.invalid commit -q -m 'fix: typo'
+echo TASK_OK
+`
+
+func TestRunnerWithCliAdapterEndToEnd(t *testing.T) {
+	repo := newRepo(t)
+	h := newHarness(t, repo, "")
+	agent := runnerWriteFakeAgent(t, runnerFakeAgentBody)
+	h.r.Adapter = &executor.CliAdapter{Command: []string{"/bin/bash", agent}}
+	h.addPending("2026-12-24-cli-e2e.md", ticketMD(repo, "CLI 端到端样本", "README.md", `grep -q "the file" README.md`))
+	sum, err := h.r.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Done != 1 || sum.Processed != 1 {
+		t.Fatalf("summary = %+v", sum)
+	}
+	if _, err := os.Stat(filepath.Join(h.q.Root, "done", "2026-12-24-cli-e2e.md")); err != nil {
+		t.Errorf("done ticket missing: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "README.md")); !strings.Contains(string(b), "teh file") {
+		t.Errorf("main checkout changed — worktree isolation broken")
+	}
+	sha := gitRun(t, repo, "rev-parse", "devagent/cli-e2e")
+	if sha == "" {
+		t.Errorf("branch devagent/cli-e2e missing")
+	}
+	rep, _ := os.ReadFile(filepath.Join(h.q.Root, "reports", "cli-e2e.md"))
+	if !strings.Contains(string(rep), "outcome: done") || !strings.Contains(string(rep), "README.md") {
+		t.Errorf("report = %s", rep)
+	}
+}

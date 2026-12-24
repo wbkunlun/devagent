@@ -1,7 +1,6 @@
 // Package executor defines the Adapter interface a runner uses to execute one
 // ticket, plus the skeleton's ScriptAdapter (runs a configured script and
-// asserts its exit code). CliAdapter is a placeholder for a real coding-agent
-// CLI adapter.
+// asserts its exit code) and the CliAdapter (real agent CLI in a git worktree).
 package executor
 
 import (
@@ -35,9 +34,6 @@ type ExecResult struct {
 // PushSkippedAgentOnly is the default: the executor did not push; the runner
 // decides whether a push happens after gates are green.
 const PushSkippedAgentOnly = "skipped(agent-only)"
-
-// ErrNotImplemented marks adapter placeholders.
-var ErrNotImplemented = errors.New("executor: adapter not implemented in skeleton")
 
 // ValidateResult enforces the honest-boundary invariant.
 func ValidateResult(r ExecResult) error {
@@ -151,24 +147,6 @@ func (a *ScriptAdapter) Run(ctx context.Context, t *ticket.Ticket, ws string) (E
 }
 
 func (a *ScriptAdapter) Cleanup(_ context.Context, _ string) error { return nil }
-
-// CliAdapter is a placeholder for a future adapter that drives a real coding
-// agent CLI. Hardening recipe for that implementation: run the child in its
-// own process group with stdin closed, CI=1 and TERM=dumb in the environment,
-// an isolated workspace, explicit NO_PROXY and no inherited secrets.
-type CliAdapter struct {
-	Command []string
-}
-
-func (CliAdapter) Prepare(_ context.Context, _ *ticket.Ticket, _ string) error {
-	return ErrNotImplemented
-}
-
-func (CliAdapter) Run(_ context.Context, _ *ticket.Ticket, _ string) (ExecResult, error) {
-	return ExecResult{}, ErrNotImplemented
-}
-
-func (CliAdapter) Cleanup(_ context.Context, _ string) error { return ErrNotImplemented }
 
 // GitHead returns the repo's HEAD SHA (empty string when the repo has no commit).
 func GitHead(ctx context.Context, repo string) (string, error) {

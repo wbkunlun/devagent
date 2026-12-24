@@ -14,7 +14,7 @@ Small, config-driven unattended development runtime (Go). Read this before chang
 - `ticket` — ticket contract + lint rules; `queue` — the ONLY ticket state transitions
 - `gate` — Clock + Policy (FreePolicy default; WindowPolicy optional)
 - `runner` — one round: lock -> policy -> load -> adapter -> gate -> report -> review -> archive
-- `executor` — Adapter interface (ScriptAdapter default; CliAdapter placeholder)
+- `executor` — Adapter interface (ScriptAdapter default; CliAdapter: worktree + real agent CLI)
 - `review` — independent reviewer (author != reviewer; verdict controls archive)
 - `triage` — deterministic rules -> model stub -> escalate requires snooze
 - `retro` — improvement ledger; 2nd recurrence -> gate candidate (write a checker)
