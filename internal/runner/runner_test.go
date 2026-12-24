@@ -384,6 +384,31 @@ func TestAdapterErrors(t *testing.T) {
 	}
 }
 
+type failingCleanupAdapter struct {
+	fakeAdapter
+}
+
+func (f *failingCleanupAdapter) Cleanup(context.Context, string) error {
+	return errors.New("cleanup boom")
+}
+
+func TestCleanupErrorAudited(t *testing.T) {
+	repo := newRepo(t)
+	h := newHarness(t, repo, "")
+	h.r.Adapter = &failingCleanupAdapter{fakeAdapter: fakeAdapter{res: executor.ExecResult{Done: true, PushStatus: executor.PushSkippedAgentOnly}}}
+	h.addPending("2026-12-24-cleanup.md", ticketMD(repo, "清理失败样本", "README.md", "true"))
+	sum, err := h.r.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Done != 1 {
+		t.Fatalf("summary = %+v", sum)
+	}
+	if h.events()["cleanup_error"] != 1 {
+		t.Errorf("cleanup_error audit missing: %v", h.events())
+	}
+}
+
 type fakeReviewer struct {
 	res review.ReviewResult
 	err error

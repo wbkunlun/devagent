@@ -308,7 +308,9 @@ func (l *Ledger) WritePendingBatch(queueRoot, repo, testCmd string, scope []stri
 	if strings.TrimSpace(repo) == "" {
 		return "", errors.New("retro: batch requires a repo")
 	}
-	if info, err := os.Stat(filepath.Join(repo, ".git")); err != nil || !info.IsDir() {
+	// Existence-only, consistent with ticket.Validate: a worktree/submodule
+	// has .git as a plain file and is still a valid git repo.
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
 		return "", errors.New("retro: batch requires a git repo (missing .git)")
 	}
 	if strings.TrimSpace(testCmd) == "" {
@@ -318,6 +320,7 @@ func (l *Ledger) WritePendingBatch(queueRoot, repo, testCmd string, scope []stri
 		return "", errors.New("retro: batch requires a scope")
 	}
 	if priority <= 0 {
+		// Spec default: an explicit 0 (unset) from the caller gets 5 by design.
 		priority = 5
 	}
 	accepted := 0

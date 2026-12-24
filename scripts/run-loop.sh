@@ -7,6 +7,12 @@ BIN="${DEVAGENT_BIN:-${ROOT}/.build/devagent}"
 CFG="${DEVAGENT_CONFIG:-${ROOT}/devagent.yaml}"
 INTERVAL="${1:-300}"
 
+# Pre-flight: fail fast instead of spinning a broken loop unattended.
+[ -x "${BIN}" ] || { echo "devagent binary not found: ${BIN} (run: make build)" >&2; exit 1; }
+case "${INTERVAL}" in
+  (*[!0-9]*|'') echo "interval must be a positive integer: ${INTERVAL}" >&2; exit 1 ;;
+esac
+
 while true; do
   "${BIN}" run --config "${CFG}" || echo "devagent run failed (rc=$?)"
   sleep "${INTERVAL}"

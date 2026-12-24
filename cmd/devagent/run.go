@@ -165,6 +165,9 @@ func buildAdapter(cfg *config.Config) (executor.Adapter, error) {
 	case "", "script":
 		return &executor.ScriptAdapter{Script: cfg.Adapter.Script, NoProxy: cfg.NoProxy}, nil
 	case "cli":
+		if len(cfg.Adapter.Command) == 0 {
+			return nil, errors.New("adapter.kind=cli requires adapter.command")
+		}
 		return &executor.CliAdapter{Command: cfg.Adapter.Command, NoProxy: cfg.NoProxy, EnvPass: cfg.Adapter.EnvPass}, nil
 	default:
 		return nil, fmt.Errorf("unsupported adapter kind %q", cfg.Adapter.Kind)

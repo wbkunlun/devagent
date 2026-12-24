@@ -54,6 +54,9 @@ func (o *Outbox) Notify(_ context.Context, title, body string) error {
 		return err
 	}
 	defer f.Close()
+	// A single write(2) on an O_APPEND fd is atomic for regular files, so no
+	// flock is needed here — unlike state.Audit, whose read-then-write
+	// hash-chain update does require locking.
 	_, err = f.Write(append(b, '\n'))
 	return err
 }

@@ -100,6 +100,16 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestExampleConfigLoads(t *testing.T) {
+	c, err := Load("../../devagent.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Adapter.Kind != "cli" || len(c.Adapter.Command) == 0 {
+		t.Errorf("example config adapter = %+v", c.Adapter)
+	}
+}
+
 func TestLoadCLIAdapter(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "c.yaml")
 	yaml := "adapter:\n  kind: cli\n  command: [\"claude\", \"-p\"]\n  env_pass: [\"ANTHROPIC_BASE_URL\"]\n"

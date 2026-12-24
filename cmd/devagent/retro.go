@@ -70,6 +70,10 @@ func cmdRetro(args []string) int {
 		if err := sub.Parse(rest[2:]); err != nil {
 			return 2
 		}
+		if sub.NArg() > 0 {
+			fmt.Fprintln(os.Stderr, `usage: devagent retro reject <id> --reason "<file:line ...>"`)
+			return 2
+		}
 		if *reason == "" {
 			fmt.Fprintln(os.Stderr, `usage: devagent retro reject <id> --reason "<file:line ...>"`)
 			return 2
