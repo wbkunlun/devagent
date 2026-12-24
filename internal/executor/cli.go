@@ -47,6 +47,14 @@ func (a *CliAdapter) Prepare(ctx context.Context, t *ticket.Ticket, ws string) e
 	}
 	wt := a.Workdir(t, ws)
 	_ = os.RemoveAll(wt)
+	// Crash recovery: a previous run may have died between `worktree add` and
+	// Cleanup, leaving a registered-but-missing worktree that would make
+	// `worktree add` fail forever ("missing but already registered"). Prune
+	// clears stale registrations; live worktrees are untouched.
+	prune := exec.CommandContext(ctx, "git", "-C", t.Repo, "worktree", "prune")
+	if out, err := prune.CombinedOutput(); err != nil {
+		return fmt.Errorf("executor: worktree prune: %v: %s", err, strings.TrimSpace(string(out)))
+	}
 	cmd := exec.CommandContext(ctx, "git", "-C", t.Repo, "worktree", "add", "--detach", wt, "HEAD")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("executor: create worktree: %v: %s", err, strings.TrimSpace(string(out)))
@@ -57,6 +65,9 @@ func (a *CliAdapter) Prepare(ctx context.Context, t *ticket.Ticket, ws string) e
 // Run launches the agent CLI in the worktree. The child gets its own process
 // group so a context timeout kills the whole agent tree, not just the shell.
 func (a *CliAdapter) Run(ctx context.Context, t *ticket.Ticket, ws string) (ExecResult, error) {
+	if len(a.Command) == 0 {
+		return ExecResult{}, errors.New("executor: cli adapter needs a command")
+	}
 	res := ExecResult{PushStatus: PushSkippedAgentOnly}
 	wt := a.Workdir(t, ws)
 	prompt := renderAgentPrompt(t)
@@ -73,7 +84,14 @@ func (a *CliAdapter) Run(ctx context.Context, t *ticket.Ticket, ws string) (Exec
 	cmd := exec.CommandContext(ctx, a.Command[0], args...)
 	cmd.Dir = wt
 	env := BuildEnv(t, ws, a.NoProxy)
+	allowlisted := map[string]bool{}
+	for _, k := range EnvAllowlist {
+		allowlisted[k] = true
+	}
 	for _, k := range a.EnvPass {
+		if allowlisted[k] {
+			continue // SafeEnv already inherited it; a second entry would be a duplicate key
+		}
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
@@ -109,6 +127,13 @@ func (a *CliAdapter) Run(ctx context.Context, t *ticket.Ticket, ws string) (Exec
 		res.Gaps = append(res.Gaps, last)
 		return res, nil
 	}
+	// Strict protocol: only an explicit TASK_OK line counts as done. An exit 0
+	// without it (truncated reply, silent death) is an unknown, not a success.
+	if !strings.HasPrefix(last, "TASK_OK") {
+		res.Done = false
+		res.Gaps = append(res.Gaps, "agent did not confirm TASK_OK: "+last)
+		return res, nil
+	}
 	res.Done = true
 	if sha, e := GitHead(ctx, wt); e == nil && sha != "" {
 		res.CommitSHA = sha
@@ -130,7 +155,9 @@ func (a *CliAdapter) Cleanup(ctx context.Context, ws string) error {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "remove", "--force", filepath.Join(ws, "repo"))
-	_, _ = cmd.CombinedOutput()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("executor: remove worktree: %v: %s", err, strings.TrimSpace(string(out)))
+	}
 	_ = os.Remove(filepath.Join(ws, "worktree.repo"))
 	return nil
 }

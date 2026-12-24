@@ -342,6 +342,17 @@ func TestCliAdapterFailureModes(t *testing.T) {
 		t.Errorf("TASK_FAILED should mark Done=false: %+v", rs2)
 	}
 	_ = tf.Cleanup(context.Background(), ws2)
+	// exit 0 WITHOUT TASK_OK: strict protocol must not mark Done.
+	ws4 := t.TempDir()
+	silent := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "echo 'all done'\n")}}
+	if err := silent.Prepare(context.Background(), tk, ws4); err != nil {
+		t.Fatal(err)
+	}
+	rs4, _ := silent.Run(context.Background(), tk, ws4)
+	if rs4.Done || rs4.Diagnosis != "" || len(rs4.Gaps) == 0 || !strings.Contains(rs4.Gaps[0], "TASK_OK") {
+		t.Errorf("missing TASK_OK must mark Done=false with a gap: %+v", rs4)
+	}
+	_ = silent.Cleanup(context.Background(), ws4)
 	// timeout must kill the process group and return quickly
 	ws3 := t.TempDir()
 	slow := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "sleep 30\n")}}
@@ -365,6 +376,33 @@ func TestCliAdapterFailureModes(t *testing.T) {
 		t.Errorf("timed out run must not be Done")
 	}
 	_ = slow.Cleanup(context.Background(), ws3)
+}
+
+func TestCliAdapterStaleWorktreeRecovery(t *testing.T) {
+	repo := newRepo(t)
+	ws := t.TempDir()
+	tk := &ticket.Ticket{Slug: "stale-recover", Repo: repo}
+	first := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "exit 0\n")}}
+	if err := first.Prepare(context.Background(), tk, ws); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a crash: the registered worktree dir disappears, Cleanup never ran.
+	if err := os.RemoveAll(filepath.Join(ws, "repo")); err != nil {
+		t.Fatal(err)
+	}
+	second := &CliAdapter{Command: []string{"/bin/bash", writeFakeAgent(t, "exit 0\n")}}
+	if err := second.Prepare(context.Background(), tk, ws); err != nil {
+		t.Fatalf("Prepare must recover from a stale worktree registration: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "repo", ".git")); err != nil {
+		t.Fatalf("worktree not recreated: %v", err)
+	}
+	if err := second.Cleanup(context.Background(), ws); err != nil {
+		t.Fatalf("cleanup after recovery: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "repo")); err == nil {
+		t.Errorf("worktree must be removed by cleanup")
+	}
 }
 
 func TestCliAdapterEnvPassAndPromptSubstitution(t *testing.T) {
