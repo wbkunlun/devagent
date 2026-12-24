@@ -92,12 +92,20 @@ func cmdTriage(args []string) int {
 			fmt.Fprintln(os.Stderr, "devagent triage:", err)
 			return 1
 		}
+		// Hold the queue lock for the whole command so a concurrent run round
+		// cannot interleave its renames with triage's.
+		release, err := queue.Lock(root)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "devagent triage:", err)
+			return 1
+		}
+		defer release()
 		outbox, err = notify.Open(filepath.Join(cfg.StateDir, "outbox"), clk.Now)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "devagent triage:", err)
 			return 1
 		}
-		esc = &triage.NotifyingEscalator{Inner: innerEsc, Outbox: outbox}
+		esc = &triage.NotifyingEscalator{Inner: innerEsc, Outbox: outbox, Audit: audit, Now: clk.Now}
 	}
 	eng := triage.NewEngine(
 		triage.Config{CooldownRounds: cd, DefaultSnoozeH: 12},

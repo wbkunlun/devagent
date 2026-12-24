@@ -3,6 +3,7 @@ package triage
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/wbkunlun/devagent/internal/notify"
 	"github.com/wbkunlun/devagent/internal/queue"
@@ -29,31 +30,34 @@ type Applied struct {
 // are reported as noop, never an error, so one stale decision cannot abort a
 // whole round.
 func Apply(_ context.Context, deps ActionDeps, findings []Finding, decs []Decision) ([]Applied, error) {
-	byID := make(map[string]Finding, len(findings))
-	for _, f := range findings {
-		byID[f.ID] = f
-	}
 	var out []Applied
 	for _, d := range decs {
-		f := byID[d.FindingID]
 		res := "ok"
 		switch d.Op {
 		case "requeue":
 			if deps.Queue != nil {
-				if err := deps.Queue.RequeueFailed(f.ID); err != nil {
+				if err := deps.Queue.RequeueFailed(d.FindingID); err != nil {
 					res = "noop: " + err.Error()
 				}
+			} else {
+				res = "noop: no queue"
 			}
 		case "archive":
 			if deps.Queue != nil {
-				if err := deps.Queue.ArchiveFailed(f.ID); err != nil {
+				if err := deps.Queue.ArchiveFailed(d.FindingID); err != nil {
 					res = "noop: " + err.Error()
 				}
+			} else {
+				res = "noop: no queue"
 			}
 		case "ack", "reject":
 			if deps.Store != nil {
-				deps.Store.MarkSeen(f.ID)
-				_ = deps.Store.Save()
+				deps.Store.MarkSeen(d.FindingID)
+				if err := deps.Store.Save(); err != nil {
+					res = "save_failed: " + err.Error()
+				}
+			} else {
+				res = "noop: no store"
 			}
 		case "escalate", "snooze":
 			res = "handled-by-engine"
@@ -69,10 +73,14 @@ func Apply(_ context.Context, deps ActionDeps, findings []Finding, decs []Decisi
 }
 
 // NotifyingEscalator wraps an Escalator and also writes the escalation to the
-// outbox (the human-facing sink).
+// outbox (the human-facing sink). A failed notification is non-fatal: the
+// escalation (snooze + audit) already happened via Inner, so the round must
+// not abort — the failure is traced via the optional audit sink instead.
 type NotifyingEscalator struct {
 	Inner  Escalator
 	Outbox *notify.Outbox
+	Audit  *state.Audit     // optional: record notify_failed
+	Now    func() time.Time // optional: clock for the notify_failed audit
 }
 
 func (e *NotifyingEscalator) Escalate(f Finding, d Decision, snoozeHours int) error {
@@ -84,7 +92,16 @@ func (e *NotifyingEscalator) Escalate(f Finding, d Decision, snoozeHours int) er
 	if e.Outbox != nil {
 		title := fmt.Sprintf("triage escalate: %s/%s", f.Kind, f.ID)
 		body := fmt.Sprintf("%s (snooze %dh)", d.Reason, snoozeHours)
-		return e.Outbox.Notify(context.Background(), title, body)
+		if err := e.Outbox.Notify(context.Background(), title, body); err != nil {
+			// Best-effort notification: a failed local append must not abort the
+			// round — the escalation (snooze + audit) already happened.
+			if e.Audit != nil && e.Now != nil {
+				_, _ = e.Audit.Append("notify_failed", map[string]any{
+					"kind": f.Kind, "id": f.ID, "error": err.Error(),
+				}, e.Now())
+			}
+			return nil
+		}
 	}
 	return nil
 }

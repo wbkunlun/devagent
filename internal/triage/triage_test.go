@@ -394,3 +394,40 @@ func TestNotifyingEscalatorWritesOutbox(t *testing.T) {
 		t.Errorf("outbox content = %q", b)
 	}
 }
+
+func TestNotifyingEscalatorOutboxFailureIsNonFatal(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	st, audit := newStore(t, now)
+	// Deterministic Notify failure: the outbox "directory" is an existing
+	// regular file, so OpenFile(<file>/outbox.jsonl) errors with ENOTDIR.
+	notADir := filepath.Join(t.TempDir(), "occupier")
+	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ob := &notify.Outbox{Dir: notADir, Clock: func() time.Time { return now }}
+	esc := &NotifyingEscalator{
+		Inner:  &AuditEscalator{Store: st, Audit: audit},
+		Outbox: ob,
+		Audit:  audit,
+		Now:    func() time.Time { return now },
+	}
+	if err := esc.Escalate(Finding{Kind: "overload", ID: "o9"}, Decision{Op: "escalate", Reason: "human needed"}, 12); err != nil {
+		t.Fatalf("outbox failure must not abort the round: %v", err)
+	}
+	if !st.IsSnoozed("overload:o9") {
+		t.Error("inner escalator should still record the snooze")
+	}
+	recs, _ := audit.Records()
+	found := false
+	for _, r := range recs {
+		if r.Event == "notify_failed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("notify_failed audit record missing")
+	}
+	if err := audit.Verify(); err != nil {
+		t.Fatalf("audit chain broke: %v", err)
+	}
+}
