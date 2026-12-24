@@ -5,6 +5,7 @@
 //	devagent run     consume the queue once (free schedule by default)
 //	devagent triage  run one triage round over findings JSON
 //	devagent lint    lint ticket files (ERROR blocks enqueueing)
+//	devagent retro   improve ledger: list | accept | reject | batch
 //	devagent version print the version
 package main
 
@@ -37,6 +38,8 @@ func main() {
 		os.Exit(cmdTriage(os.Args[2:]))
 	case "lint":
 		os.Exit(cmdLint(os.Args[2:]))
+	case "retro":
+		os.Exit(cmdRetro(os.Args[2:]))
 	case "version", "-v", "--version":
 		fmt.Println("devagent " + version)
 		os.Exit(0)
@@ -57,6 +60,7 @@ commands:
   run      consume the queue once (free schedule by default; see --schedule)
   triage   run one triage round over a findings JSON array
   lint     lint ticket files (ERROR blocks enqueueing)
+  retro    improve ledger: list | accept | reject | batch
   version  print the version
 `)
 }

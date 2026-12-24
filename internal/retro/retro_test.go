@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wbkunlun/devagent/internal/ticket"
 )
 
 func openLedger(t *testing.T) (*Ledger, string) {
@@ -186,5 +188,47 @@ func TestRecurrenceIsPathInsensitive(t *testing.T) {
 	}
 	if got := normalize("changed file outside scope whitelist: b.txt"); got != "changed file outside scope whitelist: <file>" {
 		t.Errorf("normalize = %q", got)
+	}
+}
+
+func TestWritePendingBatch(t *testing.T) {
+	l, _ := openLedger(t)
+	// accepted items (with evidence)
+	it, _ := l.Record(Finding{Kind: "review", Issue: "changed file outside scope whitelist: a.txt", Loc: "a.txt:1"})
+	if err := l.Accept(it.ID); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	queueRoot := filepath.Join(t.TempDir(), "queue")
+	_ = os.MkdirAll(filepath.Join(queueRoot, "pending"), 0o755)
+	created := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	path, err := l.WritePendingBatch(queueRoot, repo, "true", []string{"README.md"}, 5, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != "2026-12-24-imp-batch.md" {
+		t.Errorf("batch file = %s", path)
+	}
+	// the written ticket must parse and lint clean
+	tk, err := ticket.Parse(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issues := tk.Validate(); len(issues) != 0 {
+		t.Errorf("batch ticket has lint issues: %+v", issues)
+	}
+	if tk.Slug != "imp-batch" || tk.Repo != repo || len(tk.Acceptance) != 1 {
+		t.Errorf("parsed batch ticket = %+v", tk)
+	}
+	// errors
+	if _, err := l.WritePendingBatch(queueRoot, "", "true", []string{"README.md"}, 5, created); err == nil {
+		t.Error("missing repo must error")
+	}
+	if _, err := l.WritePendingBatch(queueRoot, repo, "", []string{"README.md"}, 5, created); err == nil {
+		t.Error("missing test_cmd must error")
+	}
+	if _, err := l.WritePendingBatch(queueRoot, repo, "true", nil, 5, created); err == nil {
+		t.Error("missing scope must error")
 	}
 }

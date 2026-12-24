@@ -282,3 +282,65 @@ func Batch(items []Item) *ticket.Ticket {
 		Raw:        []byte(raw.String()),
 	}
 }
+
+// WritePendingBatch renders all accepted ledger items into one batch ticket
+// under <queueRoot>/pending/<YYYY-MM-DD>-imp-batch.md using the atomic
+// tmp+rename convention, and returns the ticket path.
+func (l *Ledger) WritePendingBatch(queueRoot, repo, testCmd string, scope []string, priority int, created time.Time) (string, error) {
+	if strings.TrimSpace(repo) == "" {
+		return "", errors.New("retro: batch requires a repo")
+	}
+	if strings.TrimSpace(testCmd) == "" {
+		return "", errors.New("retro: batch requires a test_cmd")
+	}
+	if len(scope) == 0 {
+		return "", errors.New("retro: batch requires a scope")
+	}
+	if priority <= 0 {
+		priority = 5
+	}
+	accepted := 0
+	for _, it := range l.Items {
+		if it.Status == StatusAccepted {
+			accepted++
+		}
+	}
+	if accepted == 0 {
+		return "", errors.New("retro: no accepted items to batch")
+	}
+	tk := Batch(l.Items)
+	tk.Repo = repo
+	tk.TestCmd = testCmd
+	tk.Scope = scope
+	tk.Priority = priority
+	tk.Team = "off"
+	tk.Scale = "M"
+	tk.Created = created
+
+	day := created.Format("2006-01-02")
+	dir := filepath.Join(queueRoot, "pending")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, day+"-imp-batch.md")
+	var b strings.Builder
+	b.WriteString("---\n")
+	fmt.Fprintf(&b, "title: %s\n", tk.Title)
+	fmt.Fprintf(&b, "repo: %s\n", tk.Repo)
+	fmt.Fprintf(&b, "test_cmd: %s\n", tk.TestCmd)
+	fmt.Fprintf(&b, "scope: %s\n", strings.Join(tk.Scope, ","))
+	fmt.Fprintf(&b, "priority: %d\n", tk.Priority)
+	fmt.Fprintf(&b, "team: %s\n", tk.Team)
+	fmt.Fprintf(&b, "scale: %s\n", tk.Scale)
+	fmt.Fprintf(&b, "created: %s\n", day)
+	b.WriteString("---\n\n")
+	b.Write(tk.Raw)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
