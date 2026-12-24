@@ -99,3 +99,24 @@ func TestLoad(t *testing.T) {
 		t.Error("invalid mode must fail")
 	}
 }
+
+func TestLoadCLIAdapter(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	yaml := "adapter:\n  kind: cli\n  command: [\"claude\", \"-p\"]\n  env_pass: [\"ANTHROPIC_BASE_URL\"]\n"
+	if err := os.WriteFile(p, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Adapter.Kind != "cli" || len(c.Adapter.Command) != 2 || c.Adapter.Command[0] != "claude" || len(c.Adapter.EnvPass) != 1 {
+		t.Errorf("cli adapter = %+v", c.Adapter)
+	}
+	// kind=cli without command must fail validation
+	bad := filepath.Join(t.TempDir(), "bad.yaml")
+	_ = os.WriteFile(bad, []byte("adapter:\n  kind: cli\n"), 0o644)
+	if _, err := Load(bad); err == nil {
+		t.Error("cli adapter without command must fail validation")
+	}
+}

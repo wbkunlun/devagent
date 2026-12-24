@@ -27,8 +27,10 @@ type ScheduleConfig struct {
 
 // AdapterConfig selects the executor adapter.
 type AdapterConfig struct {
-	Kind   string `yaml:"kind"` // script
-	Script string `yaml:"script"`
+	Kind    string   `yaml:"kind"` // script (default) | cli
+	Script  string   `yaml:"script"`
+	Command []string `yaml:"command"`  // cli: agent CLI argv template ({{PROMPT}} placeholder or stdin)
+	EnvPass []string `yaml:"env_pass"` // cli: parent env var names forwarded to the child
 }
 
 // Config is the top-level configuration.
@@ -94,6 +96,15 @@ func (c *Config) Validate() error {
 	}
 	if c.Schedule.Mode == "window" && c.Schedule.Window.StartHM == c.Schedule.Window.EndHM {
 		return fmt.Errorf("config: window start_hm and end_hm must differ when schedule.mode=window")
+	}
+	switch c.Adapter.Kind {
+	case "", "script":
+	case "cli":
+		if len(c.Adapter.Command) == 0 {
+			return fmt.Errorf("config: adapter.kind=cli requires adapter.command")
+		}
+	default:
+		return fmt.Errorf("config: adapter.kind must be script or cli (got %q)", c.Adapter.Kind)
 	}
 	if c.FreshnessSeconds < 0 {
 		return fmt.Errorf("config: freshness_seconds must be >= 0")

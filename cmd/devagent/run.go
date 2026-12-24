@@ -93,12 +93,9 @@ func cmdRun(args []string) int {
 		return 1
 	}
 
-	var adapter executor.Adapter
-	switch cfg.Adapter.Kind {
-	case "", "script":
-		adapter = &executor.ScriptAdapter{Script: cfg.Adapter.Script, NoProxy: cfg.NoProxy}
-	default:
-		fmt.Fprintf(os.Stderr, "devagent run: unsupported adapter kind %q\n", cfg.Adapter.Kind)
+	adapter, err := buildAdapter(cfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
 		return 2
 	}
 
@@ -147,4 +144,15 @@ func cmdRun(args []string) int {
 	out, _ := json.Marshal(sum)
 	fmt.Println(string(out))
 	return 0
+}
+
+func buildAdapter(cfg *config.Config) (executor.Adapter, error) {
+	switch cfg.Adapter.Kind {
+	case "", "script":
+		return &executor.ScriptAdapter{Script: cfg.Adapter.Script, NoProxy: cfg.NoProxy}, nil
+	case "cli":
+		return &executor.CliAdapter{Command: cfg.Adapter.Command, NoProxy: cfg.NoProxy, EnvPass: cfg.Adapter.EnvPass}, nil
+	default:
+		return nil, fmt.Errorf("unsupported adapter kind %q", cfg.Adapter.Kind)
+	}
 }

@@ -32,6 +32,7 @@ negative-tests:
 	bash scripts/negative_tests.sh
 
 lint: fmt-check vet check-clock
+	@for s in scripts/*.sh; do bash -n "$$s" || exit 1; done
 
 # Optional: staticcheck/errcheck via golangci-lint when installed (.golangci.yml).
 lint-extra:
