@@ -1,0 +1,24 @@
+---
+title: 越界改动合成样本
+repo: @REPO@
+dpms: none
+test_cmd: test -f other.txt
+scope: README.md
+priority: 3
+team: off
+scale: S
+created: 2026-12-24
+---
+
+## 需求描述
+合成越界样本：执行后改动落在 scope 之外（other.txt）。
+
+## 证据
+README.md:1。
+
+## 验收标准
+- [ ] other.txt 存在
+
+### 不做
+- 不改 README.md
+- 不改其他文件

@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/wbkunlun/devagent/internal/config"
+	"github.com/wbkunlun/devagent/internal/executor"
+	"github.com/wbkunlun/devagent/internal/gate"
+	"github.com/wbkunlun/devagent/internal/queue"
+	"github.com/wbkunlun/devagent/internal/retro"
+	"github.com/wbkunlun/devagent/internal/review"
+	"github.com/wbkunlun/devagent/internal/runner"
+	"github.com/wbkunlun/devagent/internal/state"
+)
+
+func cmdRun(args []string) int {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	cfgPath := fs.String("config", "", "path to devagent.yaml")
+	queueRoot := fs.String("queue-root", "", "override queue_root")
+	stateDir := fs.String("state-dir", "", "override state_dir")
+	auditDir := fs.String("audit-dir", "", "override audit_dir")
+	adapterScript := fs.String("adapter-script", "", "override adapter script path")
+	schedule := fs.String("schedule", "", "override schedule mode (free|window)")
+	nowStr := fs.String("now", "", "inject clock (RFC3339)")
+	force := fs.Bool("force", false, "bypass the schedule window")
+	fresh := fs.Int("freshness-seconds", -1, "override freshness_seconds")
+	verifyBudget := fs.Int("verify-budget", -1, "override verify_budget")
+	pushOnGreen := fs.Bool("push-on-green", false, "push after gates are green")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+	if *queueRoot != "" {
+		cfg.QueueRoot = *queueRoot
+	}
+	if *stateDir != "" {
+		cfg.StateDir = *stateDir
+	}
+	if *auditDir != "" {
+		cfg.AuditDir = *auditDir
+	}
+	if *adapterScript != "" {
+		cfg.Adapter.Script = *adapterScript
+	}
+	if *schedule != "" {
+		cfg.Schedule.Mode = *schedule
+	}
+	if *fresh >= 0 {
+		cfg.FreshnessSeconds = *fresh
+	}
+	if *verifyBudget >= 0 {
+		cfg.VerifyBudget = *verifyBudget
+	}
+	if *pushOnGreen {
+		cfg.PushOnGreen = true
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+
+	clk, err := parseNow(*nowStr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+
+	audit, err := state.OpenAudit(cfg.AuditDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+	q, err := queue.Open(cfg.QueueRoot, clk.Now, audit)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+	ledger, err := retro.Open(filepath.Join(cfg.StateDir, "retro.json"), clk.Now)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+
+	var adapter executor.Adapter
+	switch cfg.Adapter.Kind {
+	case "", "script":
+		adapter = &executor.ScriptAdapter{Script: cfg.Adapter.Script, NoProxy: cfg.NoProxy}
+	default:
+		fmt.Fprintf(os.Stderr, "devagent run: unsupported adapter kind %q\n", cfg.Adapter.Kind)
+		return 2
+	}
+
+	var policy gate.Policy
+	switch cfg.Schedule.Mode {
+	case "free":
+		policy = gate.FreePolicy{}
+	case "window":
+		policy = gate.WindowPolicy{W: gate.Window{
+			StartHM:     cfg.Schedule.Window.StartHM,
+			EndHM:       cfg.Schedule.Window.EndHM,
+			WeekendOpen: cfg.Schedule.Window.WeekendOpen,
+		}}
+	default:
+		fmt.Fprintf(os.Stderr, "devagent run: unsupported schedule mode %q\n", cfg.Schedule.Mode)
+		return 2
+	}
+
+	caller := os.Getenv("DEVAGENT_CALLER")
+	if caller == "" {
+		caller = "manual"
+	}
+
+	r := &runner.Runner{
+		Queue:    q,
+		Adapter:  adapter,
+		Reviewer: review.NewStubReviewer(audit),
+		Ledger:   ledger,
+		Audit:    audit,
+		Clock:    clk,
+		Policy:   policy,
+		Trigger:  gate.Trigger{Argv: append([]string(nil), os.Args...), CallerChain: caller},
+		Config: runner.Config{
+			VerifyBudget:  cfg.VerifyBudget,
+			FreshnessSkip: time.Duration(cfg.FreshnessSeconds) * time.Second,
+			PushOnGreen:   cfg.PushOnGreen,
+			NoProxy:       cfg.NoProxy,
+		},
+		Force: *force,
+	}
+	sum, err := r.RunOnce(context.Background())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "devagent run:", err)
+		return 1
+	}
+	out, _ := json.Marshal(sum)
+	fmt.Println(string(out))
+	return 0
+}
