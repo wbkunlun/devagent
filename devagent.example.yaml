@@ -1,0 +1,18 @@
+# devagent example config — copy to devagent.yaml and adjust.
+queue_root: .devagent/queue
+state_dir: .devagent/state
+audit_dir: .devagent/audit
+
+schedule:
+  mode: free        # free (default) | window
+
+adapter:
+  kind: cli
+  command: ["claude", "-p", "--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"]
+  env_pass: ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL"]
+
+freshness_seconds: 60
+verify_budget: 1
+push_on_green: false
+no_proxy: "127.0.0.1,localhost,::1"
+model_cooldown_rounds: 12

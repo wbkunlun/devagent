@@ -1,0 +1,6 @@
+[
+  {"kind": "timeout", "id": "run-timeout-1", "detail": "timed out after 90m", "at": "2026-12-24T11:00:00Z"},
+  {"kind": "env", "id": "run-env-1", "detail": "dirty workspace", "at": "2026-12-24T11:00:00Z"},
+  {"kind": "overload", "id": "run-overload-1", "detail": "pending workload exceeds budget", "at": "2026-12-24T11:00:00Z"},
+  {"kind": "unknown", "id": "run-unknown-1", "detail": "needs a look", "at": "2026-12-24T11:00:00Z"}
+]

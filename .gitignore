@@ -1,0 +1,9 @@
+# build / tool artifacts
+.build/
+bin/
+coverage.out
+*.test
+# local runtime state
+.devagent/
+# OS noise
+.DS_Store
