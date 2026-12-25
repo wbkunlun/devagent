@@ -701,7 +701,11 @@ func (w *workspaceFakeAdapter) Workdir(*ticket.Ticket, string) string { return w
 func TestRunnerUsesAdapterWorkspaceDir(t *testing.T) {
 	repo := newRepo(t)
 	h := newHarness(t, repo, "")
-	workdir := t.TempDir()
+	// A real git worktree: the gate and the change detection must both run
+	// here, so the report's changed_files prove the workspace path (a plain
+	// temp dir would now fail the ticket as diff-unverifiable).
+	workdir := filepath.Join(t.TempDir(), "wt")
+	gitRun(t, repo, "worktree", "add", "--detach", workdir, "HEAD")
 	if err := os.WriteFile(filepath.Join(workdir, "marker.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -709,13 +713,40 @@ func TestRunnerUsesAdapterWorkspaceDir(t *testing.T) {
 		fakeAdapter: fakeAdapter{res: executor.ExecResult{Done: true, PushStatus: executor.PushSkippedAgentOnly}},
 		dir:         workdir,
 	}
-	h.addPending("2026-12-24-ws.md", ticketMD(repo, "工作目录样本", "README.md", "test -f marker.txt"))
+	h.addPending("2026-12-24-ws.md", ticketMD(repo, "工作目录样本", "marker.txt", "test -f marker.txt"))
 	sum, err := h.r.RunOnce(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sum.Done != 1 {
 		t.Fatalf("gate should pass in adapter workdir, summary=%+v", sum)
+	}
+	rep, _ := os.ReadFile(filepath.Join(h.q.Root, "reports", "ws.md"))
+	if !strings.Contains(string(rep), "marker.txt") {
+		t.Errorf("changed_files must come from the adapter workdir:\n%s", rep)
+	}
+}
+
+// TestDiffUnverifiableFailsClosed: when the diff base is missing (repo
+// without commits) and the adapter still reports a commit, scope review
+// would be blind — the ticket must fail, not archive as done.
+func TestDiffUnverifiableFailsClosed(t *testing.T) {
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q", "-b", "main")
+	h := newHarness(t, repo, writeScript(t, fixScript))
+	h.addPending("2026-12-24-nobase.md", ticketMD(repo, "无基线样本", "README.md", "true"))
+	sum, err := h.r.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Failed != 1 || sum.Done != 0 {
+		t.Fatalf("unverifiable diff must fail the ticket: %+v", sum)
+	}
+	if _, err := os.Stat(filepath.Join(h.q.Root, "failed", "2026-12-24-nobase.md")); err != nil {
+		t.Errorf("failed ticket missing: %v", err)
+	}
+	if h.events()["diff_base_missing"] != 1 {
+		t.Errorf("diff_base_missing audit missing: %v", h.events())
 	}
 }
 

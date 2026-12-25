@@ -173,7 +173,13 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 	if wp, ok := r.Adapter.(executor.WorkspaceProvider); ok {
 		workdir = wp.Workdir(t, ws)
 	}
-	base, _ := executor.GitHead(ctx, t.Repo)
+	base, baseErr := executor.GitHead(ctx, t.Repo)
+	if baseErr != nil {
+		// No diff base (e.g. a repo without commits): a later adapter commit
+		// would be invisible to ChangedSince, so scope review would be blind.
+		// Recorded here; enforced fail-closed below when it matters.
+		r.audit("diff_base_error", map[string]any{"slug": t.Slug, "error": baseErr.Error()})
+	}
 
 	rs := executor.ExecResult{PushStatus: executor.PushSkippedAgentOnly}
 	var runErr error
@@ -210,7 +216,7 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 		})
 	}
 
-	changed, diff, _ := executor.ChangedSince(ctx, workdir, base)
+	changed, diff, diffErr := executor.ChangedSince(ctx, workdir, base)
 	// Cleanup after diff extraction: CliAdapter removes the worktree here, the
 	// diff and changed files are already captured for review/archive.
 	if r.Adapter != nil {
@@ -219,6 +225,27 @@ func (r *Runner) process(ctx context.Context, t *ticket.Ticket, sum *Summary) er
 		}
 	}
 	reportPath := r.reportPath(t)
+
+	// Fail closed when the diff cannot be verified: the scope whitelist is the
+	// reviewer's main signal, so a ticket whose changes are invisible to the
+	// diff must never be archived as done.
+	if diffErr != nil || (baseErr != nil && rs.CommitSHA != "") {
+		if diffErr != nil {
+			r.audit("diff_error", map[string]any{"slug": t.Slug, "error": diffErr.Error()})
+			rs.Gaps = append(rs.Gaps, "diff extraction: "+diffErr.Error())
+		} else {
+			r.audit("diff_base_missing", map[string]any{"slug": t.Slug})
+			rs.Gaps = append(rs.Gaps, "adapter committed but no diff base exists — scope unverifiable")
+		}
+		r.writeReport(t, rs, "failed", "diff could not be verified", changed, nil, reportPath)
+		rs.Evidence = reportPath
+		if err := r.Queue.Fail(t, rs); err != nil {
+			return err
+		}
+		sum.Failed++
+		sum.Processed++
+		return nil
+	}
 
 	if !rs.Done || !gateOK {
 		reason := "executor not done"

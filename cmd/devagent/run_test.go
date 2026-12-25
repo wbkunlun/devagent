@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/wbkunlun/devagent/internal/config"
@@ -29,8 +32,8 @@ func TestBuildAdapter(t *testing.T) {
 	if _, err := buildAdapter(&config.Config{Adapter: config.AdapterConfig{Kind: "nope"}}); err == nil {
 		t.Error("unknown adapter kind must error")
 	}
-	// Empty kind maps to the script adapter (default).
-	c, err := buildAdapter(&config.Config{})
+	// Empty kind maps to the script adapter (default) — with a script present.
+	c, err := buildAdapter(&config.Config{Adapter: config.AdapterConfig{Script: "/tmp/a.sh"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +43,40 @@ func TestBuildAdapter(t *testing.T) {
 	// kind=cli without a command must error (mirrors config.Validate).
 	if _, err := buildAdapter(&config.Config{Adapter: config.AdapterConfig{Kind: "cli"}}); err == nil {
 		t.Error("cli without command must error")
+	}
+	// A script kind without a script must fail at startup, not per ticket.
+	if _, err := buildAdapter(&config.Config{}); err == nil {
+		t.Error("script kind without adapter.script must error")
+	}
+	if _, err := buildAdapter(&config.Config{Adapter: config.AdapterConfig{Kind: "script", Script: "   "}}); err == nil {
+		t.Error("blank adapter.script must error")
+	}
+}
+
+func TestCmdRunRejectsPushOnGreenWithCliAdapter(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "devagent.yaml")
+	yaml := "" +
+		"queue_root: " + filepath.Join(dir, "q") + "\n" +
+		"state_dir: " + filepath.Join(dir, "s") + "\n" +
+		"audit_dir: " + filepath.Join(dir, "a") + "\n" +
+		"adapter:\n" +
+		"  kind: cli\n" +
+		"  command: [\"true\"]\n" +
+		"push_on_green: true\n"
+	if err := os.WriteFile(cfgPath, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := cmdRun([]string{"--config", cfgPath}); rc != 2 {
+		t.Errorf("push_on_green + cli adapter rc = %d, want 2 (startup refusal)", rc)
+	}
+	// Without push_on_green the same config builds fine (no startup refusal).
+	yamlOk := strings.Replace(yaml, "push_on_green: true", "push_on_green: false", 1)
+	if err := os.WriteFile(cfgPath, []byte(yamlOk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := cmdRun([]string{"--config", cfgPath, "--queue-root", filepath.Join(dir, "q2")}); rc != 0 {
+		t.Errorf("cli adapter without push_on_green rc = %d, want 0", rc)
 	}
 }
 

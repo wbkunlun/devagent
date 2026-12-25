@@ -73,28 +73,26 @@ func TestApiReviewerBuildsLayeredRequest(t *testing.T) {
 	if req.Model != "m" {
 		t.Fatalf("model = %q", req.Model)
 	}
-	if req.System != "static prefix" {
-		t.Fatalf("system must carry the static layer, got %q", req.System)
+	// The role tail rides in the top-level system field (Messages API only
+	// accepts user/assistant turns), after the static layer.
+	if !strings.HasPrefix(req.System, "static prefix") {
+		t.Fatalf("system must start with the static layer, got %q", req.System)
 	}
-	if len(req.Messages) != 2 {
-		t.Fatalf("messages = %d, want user turn + role tail", len(req.Messages))
+	if !strings.Contains(req.System, "reviewer") {
+		t.Fatalf("system must carry the role tail, got %q", req.System)
+	}
+	if len(req.Messages) != 1 {
+		t.Fatalf("messages = %d, want a single user turn", len(req.Messages))
 	}
 	user := req.Messages[0]
 	if user.Role != "user" {
-		t.Fatalf("first message role = %q, want user", user.Role)
+		t.Fatalf("message role = %q, want user", user.Role)
 	}
 	if !strings.Contains(user.Text, "simple-fix") {
 		t.Fatal("user turn must carry the ticket layer")
 	}
 	if !strings.Contains(user.Text, "diff --git a") {
 		t.Fatal("user turn must carry the diff")
-	}
-	tail := req.Messages[1]
-	if tail.Role != "system" {
-		t.Fatalf("role tail role = %q, want system (mid-conversation channel)", tail.Role)
-	}
-	if !strings.Contains(tail.Text, "reviewer") {
-		t.Fatalf("role tail text = %q", tail.Text)
 	}
 
 	// Byte stability: the same review input must hash to the same request —
@@ -114,8 +112,8 @@ func TestApiReviewerRoleOverride(t *testing.T) {
 	if _, err := r.Review(context.Background(), ReviewInput{Ticket: testTicket()}); err != nil {
 		t.Fatalf("review: %v", err)
 	}
-	if fc.last.Messages[1].Text != "custom tail" {
-		t.Fatalf("role override not applied: %q", fc.last.Messages[1].Text)
+	if fc.last.System != "s\n\ncustom tail" {
+		t.Fatalf("role override not applied to system: %q", fc.last.System)
 	}
 }
 

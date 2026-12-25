@@ -59,12 +59,20 @@ func (r *ApiReviewer) Review(ctx context.Context, in ReviewInput) (ReviewResult,
 	if err != nil {
 		return ReviewResult{}, fmt.Errorf("review: prompt: %w", err)
 	}
+	// The Messages API accepts only user/assistant turns, so the role tail
+	// rides in the top-level system field together with the static layer
+	// instead of a mid-conversation "system" message (which every
+	// Anthropic-compatible endpoint rejects with a 400). Both layers are
+	// byte-stable, so the cacheable prefix still ends at the static layer.
+	system := p.Layer(prompt.LayerStatic)
+	if tail := p.Layer(prompt.LayerRole); tail != "" {
+		system += "\n\n" + tail
+	}
 	req := llm.Request{
 		Model:  r.Model,
-		System: p.Layer(prompt.LayerStatic),
+		System: system,
 		Messages: []llm.Message{
 			{Role: "user", Text: p.Layer(prompt.LayerTicket)},
-			{Role: "system", Text: p.Layer(prompt.LayerRole)},
 		},
 	}
 	resp, err := r.Client.Complete(ctx, req)

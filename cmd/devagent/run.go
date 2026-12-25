@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/wbkunlun/devagent/internal/config"
@@ -102,6 +103,14 @@ func cmdRun(args []string) int {
 		fmt.Fprintln(os.Stderr, "devagent run:", err)
 		return 2
 	}
+	// Enforced boundary (delta spec 边界): with the cli adapter the worktree is
+	// removed after diff extraction, so the post-approve push would always run
+	// against a deleted directory. Refuse the combination at startup instead
+	// of burning every ticket on a guaranteed push failure.
+	if cfg.PushOnGreen && cfg.Adapter.Kind == "cli" {
+		fmt.Fprintln(os.Stderr, "devagent run: push_on_green is not supported with adapter.kind=cli (push/PR 策略未实现)")
+		return 2
+	}
 
 	var policy gate.Policy
 	switch cfg.Schedule.Mode {
@@ -163,6 +172,11 @@ func cmdRun(args []string) int {
 func buildAdapter(cfg *config.Config) (executor.Adapter, error) {
 	switch cfg.Adapter.Kind {
 	case "", "script":
+		// Fail at startup instead of burning every pending ticket through
+		// ScriptAdapter.Prepare's per-ticket "missing a script" error.
+		if strings.TrimSpace(cfg.Adapter.Script) == "" {
+			return nil, errors.New("adapter.kind=script requires adapter.script")
+		}
 		return &executor.ScriptAdapter{Script: cfg.Adapter.Script, NoProxy: cfg.NoProxy}, nil
 	case "cli":
 		if len(cfg.Adapter.Command) == 0 {
